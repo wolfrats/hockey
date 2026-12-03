@@ -24,11 +24,86 @@ const eye_color = Color("086D40FF")
 const skin_tone = Color("F88070FF")
 const nose_color = Color("C3694DFF")
 
+const DEVICE_KEYBOARD_1: int = -2
+const DEVICE_KEYBOARD_2: int = -3
+
+const KEYBOARD_ACTIONS: Array[String] = [
+	"skate_up", "skate_down", "skate_left", "skate_right",
+	"shoot", "pass", "check", "grab", "sprint", "swap"
+]
+
+const GAMEPAD_ACTIONS: Array[String] = [
+	"shoot", "pass", "check", "grab", "sprint", "swap"
+]
+
+const ACTION_LABELS: Dictionary = {
+	"skate_up": "Skate Up",
+	"skate_down": "Skate Down",
+	"skate_left": "Skate Left",
+	"skate_right": "Skate Right",
+	"shoot": "Shoot (Fight: Cross)",
+	"pass": "Pass (Fight: Uppercut)",
+	"check": "Check (Fight: Jab)",
+	"grab": "Grab / Hold (Fight: Block)",
+	"sprint": "Sprint (Fight: Block)",
+	"swap": "Swap Skater",
+}
+
+const ACTION_SHORT_LABELS: Dictionary = {
+	"skate_up": "Up",
+	"skate_down": "Down",
+	"skate_left": "Left",
+	"skate_right": "Right",
+	"shoot": "Shoot",
+	"pass": "Pass",
+	"check": "Check",
+	"grab": "Grab",
+	"sprint": "Sprint",
+	"swap": "Swap",
+}
+
+const DEFAULT_KB1_BINDINGS: Dictionary = {
+	"skate_up": KEY_W,
+	"skate_down": KEY_S,
+	"skate_left": KEY_A,
+	"skate_right": KEY_D,
+	"shoot": KEY_SPACE,
+	"pass": KEY_F,
+	"check": KEY_E,
+	"grab": KEY_M,
+	"sprint": KEY_SHIFT,
+	"swap": KEY_Q,
+}
+
+const DEFAULT_KB2_BINDINGS: Dictionary = {
+	"skate_up": KEY_UP,
+	"skate_down": KEY_DOWN,
+	"skate_left": KEY_LEFT,
+	"skate_right": KEY_RIGHT,
+	"shoot": KEY_SLASH,
+	"pass": KEY_PERIOD,
+	"check": KEY_COMMA,
+	"grab": KEY_APOSTROPHE,
+	"sprint": KEY_SEMICOLON,
+	"swap": KEY_BRACKETRIGHT,
+}
+
+const DEFAULT_JOYPAD_BINDINGS: Dictionary = {
+	"shoot": {"type": "button", "code": JOY_BUTTON_X},
+	"pass": {"type": "button", "code": JOY_BUTTON_A},
+	"check": {"type": "button", "code": JOY_BUTTON_B},
+	"grab": {"type": "button", "code": JOY_BUTTON_RIGHT_SHOULDER},
+	"sprint": {"type": "button", "code": JOY_BUTTON_LEFT_SHOULDER},
+	"swap": {"type": "button", "code": JOY_BUTTON_Y},
+}
+
 var player_devices: Array[int] = []
 var player_teams: Array[int] = []
 var player_auto_swap: Array[bool] = []
 var player_colors: Array[Color] = [Color.RED, Color.BLUE, Color.GREEN, Color.YELLOW]
 var player_colors_map = {}
+var keyboard_bindings: Dictionary = {} # device_id (-2 or -3) -> Dictionary[action -> int physical_keycode]
+var joypad_bindings: Dictionary = {}   # device_id (0, 1, ...) -> Dictionary[action -> {"type": String, "code": int}]
 
 var scorer_stats: Dictionary = {}
 var assist_stats: Dictionary = {}
@@ -285,6 +360,7 @@ func _ready() -> void:
 		ev.button_index = btn
 		if not InputMap.action_has_event("ui_accept", ev):
 			InputMap.action_add_event("ui_accept", ev)
+	apply_keyboard1_bindings_to_input_map()
 
 func color_to_vec4(color: Color) -> Vector4: 
 	return Vector4(color.r, color.g, color.b, color.a)
@@ -841,7 +917,342 @@ func set_onscreen_controls_visible(enabled: bool) -> void:
 			n.visible = enabled
 	save_settings()
 
+func _default_kb_bindings(device_id: int) -> Dictionary:
+	return DEFAULT_KB2_BINDINGS.duplicate(true) if device_id == DEVICE_KEYBOARD_2 else DEFAULT_KB1_BINDINGS.duplicate(true)
+
+
+func _default_joy_bindings() -> Dictionary:
+	return DEFAULT_JOYPAD_BINDINGS.duplicate(true)
+
+
+func is_keyboard_device(device_id: int) -> bool:
+	return device_id == DEVICE_KEYBOARD_1 or device_id == DEVICE_KEYBOARD_2
+
+
+func get_keyboard_bindings(device_id: int) -> Dictionary:
+	var key_id: int = DEVICE_KEYBOARD_2 if device_id == DEVICE_KEYBOARD_2 else DEVICE_KEYBOARD_1
+	if not keyboard_bindings.has(key_id) or not (keyboard_bindings[key_id] is Dictionary):
+		keyboard_bindings[key_id] = _default_kb_bindings(key_id)
+	var kb: Dictionary = keyboard_bindings[key_id]
+	var defaults: Dictionary = _default_kb_bindings(key_id)
+	for act in KEYBOARD_ACTIONS:
+		if not kb.has(act) or int(kb[act]) <= 0:
+			kb[act] = defaults[act]
+	return kb
+
+
+func get_joypad_bindings(device_id: int) -> Dictionary:
+	if device_id < 0:
+		return _default_joy_bindings()
+	if not joypad_bindings.has(device_id) or not (joypad_bindings[device_id] is Dictionary):
+		joypad_bindings[device_id] = _default_joy_bindings()
+	var jmap: Dictionary = joypad_bindings[device_id]
+	var defaults: Dictionary = _default_joy_bindings()
+	for act in GAMEPAD_ACTIONS:
+		if not jmap.has(act) or not (jmap[act] is Dictionary):
+			jmap[act] = defaults[act].duplicate(true)
+		else:
+			var b: Dictionary = jmap[act]
+			var btype: String = str(b.get("type", "button"))
+			if (btype != "button" and btype != "axis") or not b.has("code"):
+				jmap[act] = defaults[act].duplicate(true)
+	return jmap
+
+
+func apply_keyboard1_bindings_to_input_map() -> void:
+	var kb: Dictionary = get_keyboard_bindings(DEVICE_KEYBOARD_1)
+	for action in KEYBOARD_ACTIONS:
+		if not InputMap.has_action(action):
+			InputMap.add_action(action)
+		var existing := InputMap.action_get_events(action)
+		for ev in existing:
+			if ev is InputEventKey:
+				InputMap.action_erase_event(action, ev)
+		var keycode: int = int(kb.get(action, DEFAULT_KB1_BINDINGS[action]))
+		if keycode > 0:
+			var new_ev := InputEventKey.new()
+			new_ev.physical_keycode = keycode as Key
+			InputMap.action_add_event(action, new_ev)
+
+
+func set_keyboard_binding(device_id: int, action: String, keycode: int) -> Dictionary:
+	if not KEYBOARD_ACTIONS.has(action) or keycode <= 0 or keycode == KEY_ESCAPE:
+		return {"changed": false, "swapped_action": ""}
+	var kb: Dictionary = get_keyboard_bindings(device_id)
+	var old_code: int = int(kb.get(action, 0))
+	var swapped_action: String = ""
+	for other_act in KEYBOARD_ACTIONS:
+		if other_act != action and int(kb.get(other_act, 0)) == keycode:
+			kb[other_act] = old_code
+			swapped_action = other_act
+			break
+	kb[action] = keycode
+	if device_id == DEVICE_KEYBOARD_1:
+		apply_keyboard1_bindings_to_input_map()
+	save_settings()
+	return {"changed": true, "swapped_action": swapped_action}
+
+
+func _joy_bindings_equal(a: Dictionary, b: Dictionary) -> bool:
+	return str(a.get("type", "")) == str(b.get("type", "")) and int(a.get("code", -1)) == int(b.get("code", -2))
+
+
+func set_joypad_binding(device_id: int, action: String, binding: Dictionary) -> Dictionary:
+	if device_id < 0 or not GAMEPAD_ACTIONS.has(action):
+		return {"changed": false, "swapped_action": ""}
+	var btype: String = str(binding.get("type", "button"))
+	var code: int = int(binding.get("code", -1))
+	if btype == "button" and (code < 0 or code == JOY_BUTTON_START or code == JOY_BUTTON_GUIDE):
+		return {"changed": false, "swapped_action": ""}
+	if btype == "axis" and code != JOY_AXIS_TRIGGER_LEFT and code != JOY_AXIS_TRIGGER_RIGHT:
+		return {"changed": false, "swapped_action": ""}
+	var clean_binding := {"type": btype, "code": code}
+	var jmap: Dictionary = get_joypad_bindings(device_id)
+	var old_binding: Dictionary = (jmap.get(action, DEFAULT_JOYPAD_BINDINGS[action]) as Dictionary).duplicate(true)
+	var swapped_action: String = ""
+	for other_act in GAMEPAD_ACTIONS:
+		if other_act != action and _joy_bindings_equal(jmap.get(other_act, {}), clean_binding):
+			jmap[other_act] = old_binding
+			swapped_action = other_act
+			break
+	jmap[action] = clean_binding
+	save_settings()
+	return {"changed": true, "swapped_action": swapped_action}
+
+
+func reset_device_bindings(device_id: int) -> void:
+	if is_keyboard_device(device_id):
+		var key_id: int = DEVICE_KEYBOARD_2 if device_id == DEVICE_KEYBOARD_2 else DEVICE_KEYBOARD_1
+		keyboard_bindings[key_id] = _default_kb_bindings(key_id)
+		if key_id == DEVICE_KEYBOARD_1:
+			apply_keyboard1_bindings_to_input_map()
+	elif device_id >= 0:
+		joypad_bindings[device_id] = _default_joy_bindings()
+	save_settings()
+
+
+func has_custom_bindings(device_id: int) -> bool:
+	if is_keyboard_device(device_id):
+		var kb: Dictionary = get_keyboard_bindings(device_id)
+		var defaults: Dictionary = _default_kb_bindings(device_id)
+		for act in KEYBOARD_ACTIONS:
+			if int(kb.get(act, 0)) != int(defaults[act]):
+				return true
+		return false
+	elif device_id >= 0:
+		var jmap: Dictionary = get_joypad_bindings(device_id)
+		for act in GAMEPAD_ACTIONS:
+			if not _joy_bindings_equal(jmap.get(act, {}), DEFAULT_JOYPAD_BINDINGS[act]):
+				return true
+		return false
+	return false
+
+
+func is_joy_binding_pressed(device_id: int, binding: Dictionary) -> bool:
+	if device_id < 0 or binding.is_empty():
+		return false
+	var btype: String = str(binding.get("type", "button"))
+	var code: int = int(binding.get("code", -1))
+	if btype == "axis":
+		return Input.get_joy_axis(device_id, code as JoyAxis) > 0.45
+	return code >= 0 and Input.is_joy_button_pressed(device_id, code as JoyButton)
+
+
+func is_joy_dpad_bound(device_id: int, button_index: int) -> bool:
+	if device_id < 0:
+		return false
+	var jmap: Dictionary = get_joypad_bindings(device_id)
+	for act in GAMEPAD_ACTIONS:
+		var b: Dictionary = jmap.get(act, {})
+		if str(b.get("type", "")) == "button" and int(b.get("code", -1)) == button_index:
+			return true
+	return false
+
+
+func is_keyboard_action_event(device_id: int, event: InputEvent, actions: Array[String] = GAMEPAD_ACTIONS) -> bool:
+	if not (event is InputEventKey) or not event.pressed or event.is_echo():
+		return false
+	var ev_code: int = int(event.physical_keycode) if event.physical_keycode != 0 else int(event.keycode)
+	var kb: Dictionary = get_keyboard_bindings(device_id)
+	for act in actions:
+		if int(kb.get(act, 0)) == ev_code:
+			return true
+	return false
+
+
+func is_joy_any_action_pressed(device_id: int) -> bool:
+	if device_id < 0:
+		return false
+	var jmap: Dictionary = get_joypad_bindings(device_id)
+	for act in GAMEPAD_ACTIONS:
+		if is_joy_binding_pressed(device_id, jmap.get(act, {})):
+			return true
+	for fallback_btn in [JOY_BUTTON_A, JOY_BUTTON_B, JOY_BUTTON_X, JOY_BUTTON_Y]:
+		if Input.is_joy_button_pressed(device_id, fallback_btn):
+			return true
+	return false
+
+
+func format_key_name(keycode: int) -> String:
+	match keycode:
+		KEY_SPACE: return "Space"
+		KEY_SHIFT: return "Shift"
+		KEY_CTRL: return "Ctrl"
+		KEY_ALT: return "Alt"
+		KEY_ENTER: return "Enter"
+		KEY_KP_ENTER: return "Num Enter"
+		KEY_TAB: return "Tab"
+		KEY_BACKSPACE: return "Backspace"
+		KEY_DELETE: return "Del"
+		KEY_UP: return "Up"
+		KEY_DOWN: return "Down"
+		KEY_LEFT: return "Left"
+		KEY_RIGHT: return "Right"
+		KEY_SLASH: return "/"
+		KEY_PERIOD: return "."
+		KEY_COMMA: return ","
+		KEY_SEMICOLON: return ";"
+		KEY_APOSTROPHE: return "'"
+		KEY_BRACKETLEFT: return "["
+		KEY_BRACKETRIGHT: return "]"
+		KEY_BACKSLASH: return "\\"
+		KEY_MINUS: return "-"
+		KEY_EQUAL: return "="
+		KEY_QUOTELEFT: return "`"
+		_:
+			var s: String = OS.get_keycode_string(keycode as Key)
+			return s if s != "" else ("Key %d" % keycode)
+
+
+func format_joy_binding(binding: Dictionary) -> String:
+	var btype: String = str(binding.get("type", "button"))
+	var code: int = int(binding.get("code", -1))
+	if btype == "axis":
+		if code == JOY_AXIS_TRIGGER_LEFT:
+			return "LT"
+		if code == JOY_AXIS_TRIGGER_RIGHT:
+			return "RT"
+		return "Axis %d" % code
+	match code:
+		JOY_BUTTON_A: return "A"
+		JOY_BUTTON_B: return "B"
+		JOY_BUTTON_X: return "X"
+		JOY_BUTTON_Y: return "Y"
+		JOY_BUTTON_LEFT_SHOULDER: return "LB"
+		JOY_BUTTON_RIGHT_SHOULDER: return "RB"
+		JOY_BUTTON_LEFT_STICK: return "L3"
+		JOY_BUTTON_RIGHT_STICK: return "R3"
+		JOY_BUTTON_BACK: return "Select"
+		JOY_BUTTON_START: return "Start"
+		JOY_BUTTON_DPAD_UP: return "D-Up"
+		JOY_BUTTON_DPAD_DOWN: return "D-Down"
+		JOY_BUTTON_DPAD_LEFT: return "D-Left"
+		JOY_BUTTON_DPAD_RIGHT: return "D-Right"
+		JOY_BUTTON_MISC1: return "Misc"
+		JOY_BUTTON_PADDLE1: return "P1"
+		JOY_BUTTON_PADDLE2: return "P2"
+		JOY_BUTTON_PADDLE3: return "P3"
+		JOY_BUTTON_PADDLE4: return "P4"
+		JOY_BUTTON_TOUCHPAD: return "Touchpad"
+		_:
+			return "Btn %d" % code
+
+
+func format_device_binding(device_id: int, action: String) -> String:
+	if is_keyboard_device(device_id):
+		var kb: Dictionary = get_keyboard_bindings(device_id)
+		return format_key_name(int(kb.get(action, 0)))
+	var jmap: Dictionary = get_joypad_bindings(device_id)
+	return format_joy_binding(jmap.get(action, {}))
+
+
+func get_device_display_name(device_id: int) -> String:
+	if device_id == DEVICE_KEYBOARD_1:
+		return "Keyboard 1" if player_devices.has(DEVICE_KEYBOARD_2) else "Keyboard"
+	if device_id == DEVICE_KEYBOARD_2:
+		return "Keyboard 2"
+	var raw_name: String = Input.get_joy_name(device_id).strip_edges()
+	if raw_name == "":
+		return "Gamepad %d" % (device_id + 1)
+	if raw_name.length() > 18:
+		raw_name = raw_name.substr(0, 17).strip_edges() + "…"
+	return "Pad %d (%s)" % [device_id + 1, raw_name]
+
+
+func get_controls_summary_short(device_id: int) -> String:
+	var sh: String = format_device_binding(device_id, "shoot")
+	var pa: String = format_device_binding(device_id, "pass")
+	var ch: String = format_device_binding(device_id, "check")
+	var sp: String = format_device_binding(device_id, "sprint")
+	if is_keyboard_device(device_id):
+		var mv: String = "%s%s%s%s" % [
+			format_device_binding(device_id, "skate_up"),
+			format_device_binding(device_id, "skate_left"),
+			format_device_binding(device_id, "skate_down"),
+			format_device_binding(device_id, "skate_right"),
+		]
+		if mv.length() > 6:
+			mv = "%s/%s/%s/%s" % [
+				format_device_binding(device_id, "skate_up"),
+				format_device_binding(device_id, "skate_left"),
+				format_device_binding(device_id, "skate_down"),
+				format_device_binding(device_id, "skate_right"),
+			]
+		return "Move:%s  Shoot:%s  Pass:%s  Check:%s" % [mv, sh, pa, ch]
+	return "Shoot:%s  Pass:%s  Check:%s  Sprint:%s" % [sh, pa, ch, sp]
+
+
+func get_pause_controls_text() -> String:
+	var kb_up: String = format_device_binding(DEVICE_KEYBOARD_1, "skate_up")
+	var kb_lt: String = format_device_binding(DEVICE_KEYBOARD_1, "skate_left")
+	var kb_dn: String = format_device_binding(DEVICE_KEYBOARD_1, "skate_down")
+	var kb_rt: String = format_device_binding(DEVICE_KEYBOARD_1, "skate_right")
+	var kb_move: String = "%s%s%s%s" % [kb_up, kb_lt, kb_dn, kb_rt]
+	if kb_move.length() > 5:
+		kb_move = "%s/%s/%s/%s" % [kb_up, kb_lt, kb_dn, kb_rt]
+	var pad_id: int = 0
+	for dev in player_devices:
+		if dev >= 0:
+			pad_id = dev
+			break
+	return (
+		"CONTROLS (Keyboard / Gamepad)\n"
+		+ "Move: %s / L-Stick  |  Shoot: %s / %s  |  Pass: %s / %s\n" % [
+			kb_move,
+			format_device_binding(DEVICE_KEYBOARD_1, "shoot"), format_device_binding(pad_id, "shoot"),
+			format_device_binding(DEVICE_KEYBOARD_1, "pass"), format_device_binding(pad_id, "pass"),
+		]
+		+ "Check: %s / %s  |  Grab: %s / %s  |  Sprint: %s / %s  |  Swap: %s / %s\n" % [
+			format_device_binding(DEVICE_KEYBOARD_1, "check"), format_device_binding(pad_id, "check"),
+			format_device_binding(DEVICE_KEYBOARD_1, "grab"), format_device_binding(pad_id, "grab"),
+			format_device_binding(DEVICE_KEYBOARD_1, "sprint"), format_device_binding(pad_id, "sprint"),
+			format_device_binding(DEVICE_KEYBOARD_1, "swap"), format_device_binding(pad_id, "swap"),
+		]
+		+ "Fight: Check=Jab, Shoot=Cross, Pass=Uppercut, Grab/Sprint=Block"
+	)
+
+
+func get_fight_hint_text() -> String:
+	var pad_id: int = 0
+	for dev in player_devices:
+		if dev >= 0:
+			pad_id = dev
+			break
+	return "MOVE: Skate/L-Stick  |  JAB: %s/%s  |  CROSS: %s/%s  |  UPPERCUT: %s/%s  |  BLOCK: %s/%s or %s/%s" % [
+		format_device_binding(DEVICE_KEYBOARD_1, "check"), format_device_binding(pad_id, "check"),
+		format_device_binding(DEVICE_KEYBOARD_1, "shoot"), format_device_binding(pad_id, "shoot"),
+		format_device_binding(DEVICE_KEYBOARD_1, "pass"), format_device_binding(pad_id, "pass"),
+		format_device_binding(DEVICE_KEYBOARD_1, "grab"), format_device_binding(pad_id, "grab"),
+		format_device_binding(DEVICE_KEYBOARD_1, "sprint"), format_device_binding(pad_id, "sprint"),
+	]
+
+
 func load_settings() -> void:
+	keyboard_bindings = {
+		DEVICE_KEYBOARD_1: _default_kb_bindings(DEVICE_KEYBOARD_1),
+		DEVICE_KEYBOARD_2: _default_kb_bindings(DEVICE_KEYBOARD_2),
+	}
+	joypad_bindings = {}
 	var config = ConfigFile.new()
 	var err = config.load(save_path)
 	if err == OK:
@@ -852,6 +1263,38 @@ func load_settings() -> void:
 		away_team_index = config.get_value("Settings", "away_team_index", 1)
 		sfx_volume = clampf(float(config.get_value("Settings", "sfx_volume", 1.0)), 0.0, 1.0)
 		ot_mode = clampi(int(config.get_value("Settings", "ot_mode", 2)), 0, 2)
+		if config.has_section("Controls"):
+			for key in config.get_section_keys("Controls"):
+				var raw = config.get_value("Controls", key, null)
+				if not (raw is Dictionary):
+					continue
+				if key.begins_with("kb_"):
+					var dev_str: String = key.trim_prefix("kb_")
+					if dev_str.is_valid_int():
+						var dev_id: int = int(dev_str)
+						if is_keyboard_device(dev_id):
+							var merged: Dictionary = _default_kb_bindings(dev_id)
+							for act in KEYBOARD_ACTIONS:
+								if raw.has(act) and int(raw[act]) > 0 and int(raw[act]) != KEY_ESCAPE:
+									merged[act] = int(raw[act])
+							keyboard_bindings[dev_id] = merged
+				elif key.begins_with("joy_"):
+					var dev_str: String = key.trim_prefix("joy_")
+					if dev_str.is_valid_int():
+						var dev_id: int = int(dev_str)
+						if dev_id >= 0:
+							var merged: Dictionary = _default_joy_bindings()
+							for act in GAMEPAD_ACTIONS:
+								if raw.has(act) and raw[act] is Dictionary:
+									var b: Dictionary = raw[act]
+									var btype: String = str(b.get("type", "button"))
+									var code: int = int(b.get("code", -1))
+									if btype == "button" and code >= 0 and code != JOY_BUTTON_START and code != JOY_BUTTON_GUIDE:
+										merged[act] = {"type": "button", "code": code}
+									elif btype == "axis" and (code == JOY_AXIS_TRIGGER_LEFT or code == JOY_AXIS_TRIGGER_RIGHT):
+										merged[act] = {"type": "axis", "code": code}
+							joypad_bindings[dev_id] = merged
+
 
 func save_settings() -> void:
 	var config = ConfigFile.new()
@@ -860,6 +1303,10 @@ func save_settings() -> void:
 	config.set_value("Settings", "away_team_index", away_team_index)
 	config.set_value("Settings", "sfx_volume", sfx_volume)
 	config.set_value("Settings", "ot_mode", ot_mode)
+	for dev_id in keyboard_bindings.keys():
+		config.set_value("Controls", "kb_%d" % int(dev_id), keyboard_bindings[dev_id])
+	for dev_id in joypad_bindings.keys():
+		config.set_value("Controls", "joy_%d" % int(dev_id), joypad_bindings[dev_id])
 	config.save(save_path)
 
 

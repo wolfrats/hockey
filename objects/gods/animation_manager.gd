@@ -57,12 +57,16 @@ func _unhandled_input(event: InputEvent) -> void:
 	var skip_device_id: int = -1
 	if event is InputEventJoypadButton and event.pressed and not event.is_echo():
 		skip_device_id = event.device
+	elif event is InputEventJoypadMotion and (event.axis == JOY_AXIS_TRIGGER_LEFT or event.axis == JOY_AXIS_TRIGGER_RIGHT) and event.axis_value > 0.55:
+		skip_device_id = event.device
 	elif not (event is InputEventJoypadButton) and not (event is InputEventJoypadMotion):
-		if event.is_action_pressed("ui_accept") or event.is_action_pressed("pass") \
+		if Globals.player_devices.has(Globals.DEVICE_KEYBOARD_2) and Globals.is_keyboard_action_event(Globals.DEVICE_KEYBOARD_2, event):
+			skip_device_id = Globals.DEVICE_KEYBOARD_2
+		elif event.is_action_pressed("ui_accept") or event.is_action_pressed("pass") \
 				or event.is_action_pressed("shoot") or event.is_action_pressed("swap") \
 				or event.is_action_pressed("check") or event.is_action_pressed("grab") \
 				or event.is_action_pressed("sprint"):
-			skip_device_id = -2
+			skip_device_id = Globals.DEVICE_KEYBOARD_1
 
 	if skip_device_id != -1 and manager.has_method("mark_player_replay_skip"):
 		var all_skipped: bool = manager.mark_player_replay_skip(skip_device_id)
@@ -101,12 +105,15 @@ func _process(delta: float) -> void:
 					or Input.is_action_just_pressed("check"):
 				start = true
 			for device in Globals.player_devices:
-				if device >= 0:
-					if Input.is_joy_button_pressed(device, JOY_BUTTON_A) or \
-					Input.is_joy_button_pressed(device, JOY_BUTTON_X) \
-						or Input.is_joy_button_pressed(device, JOY_BUTTON_Y) \
-				or Input.is_joy_button_pressed(device, JOY_BUTTON_B):
-						start = true
+				if device >= 0 and Globals.is_joy_any_action_pressed(device):
+					start = true
+				elif device == Globals.DEVICE_KEYBOARD_2:
+					var kb2: Dictionary = Globals.get_keyboard_bindings(device)
+					for act in Globals.GAMEPAD_ACTIONS:
+						var kc: int = int(kb2.get(act, 0))
+						if kc > 0 and Input.is_physical_key_pressed(kc as Key):
+							start = true
+							break
 
 			if lights:
 				for i in range(0, min(3, lights.get_child_count())):
@@ -176,12 +183,15 @@ func _process(delta: float) -> void:
 					or Input.is_action_just_pressed("check"):
 				start = true
 			for device in Globals.player_devices:
-				if device >= 0:
-					if Input.is_joy_button_pressed(device, JOY_BUTTON_A) or \
-					Input.is_joy_button_pressed(device, JOY_BUTTON_X) \
-						or Input.is_joy_button_pressed(device, JOY_BUTTON_Y) \
-				or Input.is_joy_button_pressed(device, JOY_BUTTON_B):
-						start = true
+				if device >= 0 and Globals.is_joy_any_action_pressed(device):
+					start = true
+				elif device == Globals.DEVICE_KEYBOARD_2:
+					var kb2: Dictionary = Globals.get_keyboard_bindings(device)
+					for act in Globals.GAMEPAD_ACTIONS:
+						var kc: int = int(kb2.get(act, 0))
+						if kc > 0 and Input.is_physical_key_pressed(kc as Key):
+							start = true
+							break
 			if start:
 				set_phase(Phase.PRE_PERIOD_LERP)
 		Phase.PRE_PERIOD_LERP:

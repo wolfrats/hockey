@@ -13,6 +13,7 @@ var onscreen_check: CheckButton
 var restart_btn: Button
 var quit_btn: Button
 var status_label: Label
+var controls_lbl: Label
 
 func _ready() -> void:
 	layer = 50
@@ -128,8 +129,8 @@ func _build_ui() -> void:
 	controls_panel.add_theme_stylebox_override("panel", cstyle)
 	vbox.add_child(controls_panel)
 
-	var controls_lbl := Label.new()
-	controls_lbl.text = "CONTROLS (Keyboard / Gamepad)\nMove: WASD / L-Stick  |  Shoot: Space / X  |  Pass: F / A\nCheck: E / B  |  Grab: Hold M / RB  |  Sprint: Shift / LB\nSwap: Q / Y  |  Fight: Move + E=Jab, Space=Cross, Shift=Uppercut, F/M=Block"
+	controls_lbl = Label.new()
+	controls_lbl.text = Globals.get_pause_controls_text()
 	controls_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	controls_lbl.add_theme_font_size_override("font_size", 15)
 	controls_lbl.add_theme_color_override("font_color", Color(0.82, 0.87, 0.95))
@@ -170,6 +171,8 @@ func open_menu() -> void:
 	volume_slider.set_value_no_signal(Globals.sfx_volume)
 	volume_label.text = "SFX Volume: %d%%" % int(round(Globals.sfx_volume * 100.0))
 	onscreen_check.set_pressed_no_signal(Globals.use_onscreen_controls)
+	if controls_lbl:
+		controls_lbl.text = Globals.get_pause_controls_text()
 
 	var in_mites: bool = manager != null and manager.anim_manager != null and manager.anim_manager.current_phase == AnimationManager.Phase.INTERMISSION_MITES
 	var show_coach: bool = manager != null and not manager.is_practice and not manager.is_shootout_active() and not in_mites

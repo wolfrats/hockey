@@ -372,7 +372,7 @@ func _build_ui() -> void:
 	col_b.add_child(bar_b)
 
 	hint_label = Label.new()
-	hint_label.text = "MOVE: WASD/L-Stick  |  JAB: E/B  |  CROSS: Space/X  |  UPPERCUT: Shift/LB  |  BLOCK: F/A or M/RB"
+	hint_label.text = Globals.get_fight_hint_text()
 	hint_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	hint_label.add_theme_font_size_override("font_size", 14)
 	hint_label.add_theme_color_override("font_color", Color(0.82, 0.86, 0.92))

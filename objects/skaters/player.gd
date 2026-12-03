@@ -10,30 +10,33 @@ var player_index: int = -1
 var prev_button_state = {}
 var cur_button_state = {}
 
-var action_map = {
-	"swap": JOY_BUTTON_Y,
-	"check": JOY_BUTTON_B,
-	"grab": JOY_BUTTON_RIGHT_SHOULDER,
-	"sprint": JOY_BUTTON_LEFT_SHOULDER,
-	"shoot": JOY_BUTTON_X,
-	"pass": JOY_BUTTON_A,
-}
-
 func _ready() -> void:
 	if has_node("CircleFill") and $CircleFill.material:
 		$CircleFill.material = $CircleFill.material.duplicate()
 
 func _update_buttons() -> void:
-	if device_id < 0:
+	if device_id == -1 or device_id == Globals.DEVICE_KEYBOARD_1:
 		return
-	for action in action_map.keys():
-		if not prev_button_state.has(action):
-			prev_button_state[action] = false
-			cur_button_state[action] = false
-		else:
-			prev_button_state[action] = cur_button_state[action]
-
-		cur_button_state[action] = Input.is_joy_button_pressed(device_id, action_map[action])
+	if device_id == Globals.DEVICE_KEYBOARD_2:
+		var kb: Dictionary = Globals.get_keyboard_bindings(device_id)
+		for action in Globals.GAMEPAD_ACTIONS:
+			if not prev_button_state.has(action):
+				prev_button_state[action] = false
+				cur_button_state[action] = false
+			else:
+				prev_button_state[action] = cur_button_state[action]
+			var keycode: int = int(kb.get(action, 0))
+			cur_button_state[action] = (keycode > 0 and Input.is_physical_key_pressed(keycode as Key))
+		return
+	if device_id >= 0:
+		var jmap: Dictionary = Globals.get_joypad_bindings(device_id)
+		for action in Globals.GAMEPAD_ACTIONS:
+			if not prev_button_state.has(action):
+				prev_button_state[action] = false
+				cur_button_state[action] = false
+			else:
+				prev_button_state[action] = cur_button_state[action]
+			cur_button_state[action] = Globals.is_joy_binding_pressed(device_id, jmap.get(action, {}))
 
 func set_color(c: Color) -> void:
 	if has_node("Pointer"):
@@ -44,34 +47,43 @@ func set_color(c: Color) -> void:
 		$Angle.default_color = c
 
 func is_action_just_pressed_custom(action: String) -> bool:
-	if device_id == -2 and Input.is_action_just_pressed(action):
+	if device_id == Globals.DEVICE_KEYBOARD_1 and Input.is_action_just_pressed(action):
 		return true
-	if device_id >= 0 and cur_button_state.has(action):
+	if (device_id >= 0 or device_id == Globals.DEVICE_KEYBOARD_2) and cur_button_state.has(action):
 		return cur_button_state[action] and not prev_button_state[action]
 	return false
 
 func is_action_pressed_custom(action: String) -> bool:
-	if device_id == -2 and Input.is_action_pressed(action):
+	if device_id == Globals.DEVICE_KEYBOARD_1 and Input.is_action_pressed(action):
 		return true
-	if device_id >= 0 and cur_button_state.has(action):
+	if (device_id >= 0 or device_id == Globals.DEVICE_KEYBOARD_2) and cur_button_state.has(action):
 		return cur_button_state[action]
 	return false
 
 func is_action_just_released_custom(action: String) -> bool:
-	if device_id == -2 and Input.is_action_just_released(action):
+	if device_id == Globals.DEVICE_KEYBOARD_1 and Input.is_action_just_released(action):
 		return true
-	if device_id >= 0 and cur_button_state.has(action):
+	if (device_id >= 0 or device_id == Globals.DEVICE_KEYBOARD_2) and cur_button_state.has(action):
 		return not cur_button_state[action] and prev_button_state[action]
 	return false
 
 func get_axis_custom(axis_name: String) -> float:
 	var val = 0.0
-	if device_id == -2:
+	if device_id == Globals.DEVICE_KEYBOARD_1:
 		if axis_name == "skate_x":
 			val = Input.get_axis("skate_left", "skate_right")
 		elif axis_name == "skate_y":
 			val = Input.get_axis("skate_up", "skate_down")
-	if device_id >= 0:
+	elif device_id == Globals.DEVICE_KEYBOARD_2:
+		var kb: Dictionary = Globals.get_keyboard_bindings(device_id)
+		var neg_act: String = "skate_left" if axis_name == "skate_x" else "skate_up"
+		var pos_act: String = "skate_right" if axis_name == "skate_x" else "skate_down"
+		var neg_code: int = int(kb.get(neg_act, 0))
+		var pos_code: int = int(kb.get(pos_act, 0))
+		var neg_down: float = 1.0 if (neg_code > 0 and Input.is_physical_key_pressed(neg_code as Key)) else 0.0
+		var pos_down: float = 1.0 if (pos_code > 0 and Input.is_physical_key_pressed(pos_code as Key)) else 0.0
+		val = pos_down - neg_down
+	elif device_id >= 0:
 		var joy_val = 0.0
 		if axis_name == "skate_x":
 			joy_val = Input.get_joy_axis(device_id, JOY_AXIS_LEFT_X)
@@ -79,8 +91,13 @@ func get_axis_custom(axis_name: String) -> float:
 			joy_val = Input.get_joy_axis(device_id, JOY_AXIS_LEFT_Y)
 
 		if abs(joy_val) > 0.2:
-			if abs(joy_val) > abs(val):
-				val = joy_val
+			val = joy_val
+		else:
+			var neg_btn: int = JOY_BUTTON_DPAD_LEFT if axis_name == "skate_x" else JOY_BUTTON_DPAD_UP
+			var pos_btn: int = JOY_BUTTON_DPAD_RIGHT if axis_name == "skate_x" else JOY_BUTTON_DPAD_DOWN
+			var neg_down: float = 1.0 if (not Globals.is_joy_dpad_bound(device_id, neg_btn) and Input.is_joy_button_pressed(device_id, neg_btn as JoyButton)) else 0.0
+			var pos_down: float = 1.0 if (not Globals.is_joy_dpad_bound(device_id, pos_btn) and Input.is_joy_button_pressed(device_id, pos_btn as JoyButton)) else 0.0
+			val = pos_down - neg_down
 	return val
 
 func _physics_process(_delta: float) -> void:

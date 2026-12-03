@@ -15,7 +15,7 @@ theme = ExtResource("1_theme")
 script = ExtResource("2_script")
 
 [node name="Background" type="TextureRect" parent="." unique_id=1894683434]
-modulate = Color(0.5, 0.5, 0.5, 1)
+modulate = Color(0.32, 0.36, 0.42, 1)
 layout_mode = 1
 anchors_preset = 15
 anchor_right = 1.0
@@ -26,84 +26,81 @@ texture = ExtResource("3_pnv6x")
 expand_mode = 1
 stretch_mode = 6
 
-[node name="VBoxContainer" type="VBoxContainer" parent="." unique_id=1141440723]
+[node name="MarginContainer" type="MarginContainer" parent="." unique_id=1141440723]
 layout_mode = 1
 anchors_preset = 15
 anchor_right = 1.0
 anchor_bottom = 1.0
 grow_horizontal = 2
 grow_vertical = 2
-theme_override_constants/separation = 20
+theme_override_constants/margin_left = 44
+theme_override_constants/margin_top = 18
+theme_override_constants/margin_right = 44
+theme_override_constants/margin_bottom = 18
+
+[node name="VBoxContainer" type="VBoxContainer" parent="MarginContainer" unique_id=1141440724]
+layout_mode = 2
+theme_override_constants/separation = 10
 alignment = 1
 
-[node name="Title" type="Label" parent="VBoxContainer" unique_id=551552425]
+[node name="HeaderBox" type="VBoxContainer" parent="MarginContainer/VBoxContainer" unique_id=551552424]
+layout_mode = 2
+theme_override_constants/separation = 2
+
+[node name="Title" type="Label" parent="MarginContainer/VBoxContainer/HeaderBox" unique_id=551552425]
 layout_mode = 2
 theme_override_colors/font_outline_color = Color(0, 0, 0, 1)
-theme_override_constants/outline_size = 10
-theme_override_font_sizes/font_size = 48
+theme_override_constants/outline_size = 8
+theme_override_font_sizes/font_size = 40
 text = "PLAYER SETUP"
 horizontal_alignment = 1
 
-[node name="Instruction" type="Label" parent="VBoxContainer" unique_id=650212848]
+[node name="Subtitle" type="Label" parent="MarginContainer/VBoxContainer/HeaderBox" unique_id=650212848]
+unique_name_in_owner = true
 layout_mode = 2
+theme_override_colors/font_color = Color(0.84, 0.9, 0.98, 1)
 theme_override_colors/font_outline_color = Color(0, 0, 0, 1)
-theme_override_constants/outline_size = 5
-theme_override_font_sizes/font_size = 24
-text = "Press E on Keyboard or A/X/Shoot on Gamepad to Join
-Use Left/Right to change teams"
+theme_override_constants/outline_size = 4
+theme_override_font_sizes/font_size = 16
+text = "Press Enter / Space / E on Keyboard or A on a Gamepad to Join"
 horizontal_alignment = 1
 
-[node name="HBoxContainer" type="HBoxContainer" parent="VBoxContainer" unique_id=1040350105]
+[node name="BoardContainer" type="VBoxContainer" parent="MarginContainer/VBoxContainer" unique_id=1040350105]
+unique_name_in_owner = true
 layout_mode = 2
-theme_override_constants/separation = 20
+size_flags_horizontal = 3
+theme_override_constants/separation = 8
+
+[node name="FooterHint" type="Label" parent="MarginContainer/VBoxContainer" unique_id=650212849]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_colors/font_color = Color(0.78, 0.85, 0.94, 1)
+theme_override_colors/font_outline_color = Color(0, 0, 0, 1)
+theme_override_constants/outline_size = 4
+theme_override_font_sizes/font_size = 14
+text = "Gamepad: Left/Right = Home/Away  •  Y / Up-Down = Auto-Swap  •  X = Controls  •  B = Leave  •  Start = Done"
+horizontal_alignment = 1
+
+[node name="Buttons" type="HBoxContainer" parent="MarginContainer/VBoxContainer" unique_id=72495352]
+layout_mode = 2
+theme_override_constants/separation = 18
 alignment = 1
 
-[node name="P1Label" type="Label" parent="VBoxContainer/HBoxContainer" unique_id=162565730]
+[node name="Clear" type="Button" parent="MarginContainer/VBoxContainer/Buttons" unique_id=226526508]
 unique_name_in_owner = true
+custom_minimum_size = Vector2(180, 48)
 layout_mode = 2
-theme_override_colors/font_color = Color(1, 0.3, 0.3, 1)
-theme_override_colors/font_outline_color = Color(0, 0, 0, 1)
-theme_override_constants/outline_size = 6
-text = "P1: Press Join"
+focus_mode = 0
+theme_override_font_sizes/font_size = 24
+text = "Clear All"
 
-[node name="P2Label" type="Label" parent="VBoxContainer/HBoxContainer" unique_id=698530595]
+[node name="Back" type="Button" parent="MarginContainer/VBoxContainer/Buttons" unique_id=618431603]
 unique_name_in_owner = true
+custom_minimum_size = Vector2(200, 48)
 layout_mode = 2
-theme_override_colors/font_color = Color(0.3, 0.3, 1, 1)
-theme_override_colors/font_outline_color = Color(0, 0, 0, 1)
-theme_override_constants/outline_size = 6
-text = "P2: Press Join"
+focus_mode = 0
+theme_override_font_sizes/font_size = 24
+text = "Done"
 
-[node name="P3Label" type="Label" parent="VBoxContainer/HBoxContainer" unique_id=486970349]
-unique_name_in_owner = true
-layout_mode = 2
-theme_override_colors/font_color = Color(0.3, 1, 0.3, 1)
-theme_override_colors/font_outline_color = Color(0, 0, 0, 1)
-theme_override_constants/outline_size = 6
-text = "P3: Press Join"
-
-[node name="P4Label" type="Label" parent="VBoxContainer/HBoxContainer" unique_id=321728636]
-unique_name_in_owner = true
-layout_mode = 2
-theme_override_colors/font_color = Color(1, 1, 0.3, 1)
-theme_override_colors/font_outline_color = Color(0, 0, 0, 1)
-theme_override_constants/outline_size = 6
-text = "P4: Press Join"
-
-[node name="Buttons" type="HBoxContainer" parent="VBoxContainer" unique_id=72495352]
-layout_mode = 2
-theme_override_constants/separation = 20
-alignment = 1
-
-[node name="Clear" type="Button" parent="VBoxContainer/Buttons" unique_id=226526508]
-custom_minimum_size = Vector2(200, 60)
-layout_mode = 2
-text = "Clear"
-
-[node name="Back" type="Button" parent="VBoxContainer/Buttons" unique_id=618431603]
-custom_minimum_size = Vector2(200, 60)
-layout_mode = 2
-text = "Back"
-
-[connection signal="pressed" from="VBoxContainer/Buttons/Clear" to="." method="_on_clear_pressed"]
-[connection signal="pressed" from="VBoxContainer/Buttons/Back" to="." method="_on_back_pressed"]
+[connection signal="pressed" from="MarginContainer/VBoxContainer/Buttons/Clear" to="." method="_on_clear_pressed"]
+[connection signal="pressed" from="MarginContainer/VBoxContainer/Buttons/Back" to="." method="_on_back_pressed"]
