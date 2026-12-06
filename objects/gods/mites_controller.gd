@@ -1,42 +1,33 @@
 class_name MitesController
-extends Node2D
+extends Node3D
 
-const NET_SCENE = preload("res://objects/environment/netsprite.tscn")
-const PUCK_TEXTURE = preload("res://sprites/puck.png")
-
-const CENTER_POS := Vector2(1005.5, 509.0)
-const MIN_X: float = 560.0
-const MAX_X: float = 1451.0
-const MIN_Y: float = 250.0
-const MAX_Y: float = 768.0
-
-const LEFT_GOAL_X: float = 640.0
-const RIGHT_GOAL_X: float = 1371.0
-const GOAL_Y: float = 509.0
-const GOAL_HALF_HEIGHT: float = 48.0
-const MITES_PER_TEAM: int = 10
+const MIN_X: float = -13.0
+const MAX_X: float = 13.0
+const MIN_Z: float = -8.0
+const MAX_Z: float = 8.0
+const LEFT_GOAL_X: float = -11.2
+const RIGHT_GOAL_X: float = 11.2
+const GOAL_HALF_W: float = 1.15
+const MITES_PER_TEAM: int = 8
 
 var manager: Manager = null
 var active: bool = false
-
 var home_score: int = 0
 var away_score: int = 0
 var celly_timer: float = 0.0
 var celly_home_scored: bool = true
 
 var mites: Array = []
-var puck_node: Sprite2D = null
-var puck_pos: Vector2 = CENTER_POS
-var puck_vel: Vector2 = Vector2.ZERO
+var puck_mesh: MeshInstance3D = null
+var puck_pos: Vector3 = Vector3(0.0, 0.04, 0.0)
+var puck_vel: Vector3 = Vector3.ZERO
 var puck_carrier_idx: int = -1
 
-var props_root: Node2D = null
+var props_root: Node3D = null
 var ui_panel: PanelContainer = null
 var ui_title: Label = null
 var ui_sub: Label = null
 
-func _ready() -> void:
-	y_sort_enabled = true
 
 func start_mites(mgr: Manager) -> void:
 	stop_mites()
@@ -47,22 +38,22 @@ func start_mites(mgr: Manager) -> void:
 	celly_timer = 0.0
 	puck_carrier_idx = -1
 
-	props_root = Node2D.new()
-	props_root.name = "MitesProps"
-	props_root.y_sort_enabled = true
+	props_root = Node3D.new()
+	props_root.name = "MitesProps3D"
 	add_child(props_root)
 
-	_build_mini_rink_and_goals()
-	_spawn_mites_teams()
+	_build_mini_rink()
+	_spawn_mites()
 	_spawn_puck()
 	_build_ui()
 	_reset_faceoff()
+
 
 func stop_mites() -> void:
 	active = false
 	mites.clear()
 	puck_carrier_idx = -1
-	puck_node = null
+	puck_mesh = null
 	if props_root != null and is_instance_valid(props_root):
 		props_root.queue_free()
 	props_root = null
@@ -72,139 +63,115 @@ func stop_mites() -> void:
 	ui_title = null
 	ui_sub = null
 
-func _build_mini_rink_and_goals() -> void:
-	# Mini-rink foam divider barriers (cross-ice / shrunk-ice look)
-	var border := Line2D.new()
-	border.z_index = -10
-	border.width = 6.0
-	border.default_color = Color(0.15, 0.35, 0.75, 0.55)
-	border.points = PackedVector2Array([
-		Vector2(MIN_X, MIN_Y),
-		Vector2(MAX_X, MIN_Y),
-		Vector2(MAX_X, MAX_Y),
-		Vector2(MIN_X, MAX_Y),
-		Vector2(MIN_X, MIN_Y),
-	])
-	props_root.add_child(border)
 
-	# Closer left net
-	var left_net := NET_SCENE.instantiate()
-	left_net.position = Vector2(LEFT_GOAL_X, GOAL_Y - 8.0)
-	left_net.scale = Vector2(0.75, 0.75)
-	props_root.add_child(left_net)
+func _build_mini_rink() -> void:
+	var foam_mat := StandardMaterial3D.new()
+	foam_mat.albedo_color = Color(0.18, 0.42, 0.85)
+	foam_mat.roughness = 0.6
 
-	# Closer right net
-	var right_net := NET_SCENE.instantiate()
-	right_net.position = Vector2(RIGHT_GOAL_X, GOAL_Y - 8.0)
-	right_net.scale = Vector2(-0.75, 0.75)
-	props_root.add_child(right_net)
+	# 4 foam divider walls
+	for sz in [-1.0, 1.0]:
+		var wall := MeshInstance3D.new()
+		var bm := BoxMesh.new()
+		bm.size = Vector3(MAX_X - MIN_X, 0.45, 0.25)
+		wall.mesh = bm
+		wall.position = Vector3(0.0, 0.225, sz * MAX_Z)
+		wall.material_override = foam_mat
+		props_root.add_child(wall)
 
-func _create_mite_material(use_home_jersey: bool, number: int) -> ShaderMaterial:
-	var home_team_data: Dictionary = StatBook.TEAMS[Globals.home_team_index]
-	var mat: ShaderMaterial = Globals.home_shader_material.duplicate()
-	if use_home_jersey:
-		mat.set("shader_parameter/replace_helmet", home_team_data["head_color"])
-		mat.set("shader_parameter/replace_shirt", home_team_data["body_color"])
-		mat.set("shader_parameter/replace_sleeve", home_team_data["body_color"])
-		mat.set("shader_parameter/replace_pants", home_team_data["foot_color"])
-	else:
-		mat.set("shader_parameter/replace_helmet", home_team_data["away_head_color"])
-		mat.set("shader_parameter/replace_shirt", home_team_data["away_body_color"])
-		mat.set("shader_parameter/replace_sleeve", home_team_data["body_color"])
-		mat.set("shader_parameter/replace_pants", home_team_data["away_foot_color"])
+	for sx in [-1.0, 1.0]:
+		var wall := MeshInstance3D.new()
+		var bm := BoxMesh.new()
+		bm.size = Vector3(0.25, 0.45, MAX_Z - MIN_Z)
+		wall.mesh = bm
+		wall.position = Vector3(sx * MAX_X, 0.225, 0.0)
+		wall.material_override = foam_mat
+		props_root.add_child(wall)
 
-	var st: Array[Color] = Globals.random_skin_tone()
-	var eye: Color = Globals.random_eye_color()
-	var profile := {
-		"skin": st[0].to_html(false),
-		"nose": st[1].to_html(false),
-		"eye": eye.to_html(false),
-		"number": number,
-	}
-	Globals.apply_player_profile(mat, profile)
-	return mat
+	# Mini nets
+	var net_mat := StandardMaterial3D.new()
+	net_mat.albedo_color = Color(0.90, 0.14, 0.14)
+	for gx in [LEFT_GOAL_X, RIGHT_GOAL_X]:
+		var frame := MeshInstance3D.new()
+		var fm := BoxMesh.new()
+		fm.size = Vector3(0.75, 0.95, GOAL_HALF_W * 2.0)
+		frame.mesh = fm
+		frame.position = Vector3(gx + (-0.38 if gx < 0 else 0.38), 0.475, 0.0)
+		frame.material_override = net_mat
+		props_root.add_child(frame)
 
-func _spawn_mites_teams() -> void:
+
+func _spawn_mites() -> void:
 	mites.clear()
-	for team_side in [true, false]: # true = home team's home jersey (left->right), false = home team's away jersey (right->left)
+	var home_colors: Dictionary = Globals.get_team_colors(Globals.home_team_index, true)
+	var away_colors: Dictionary = Globals.get_team_colors(Globals.home_team_index, false)
+
+	for is_home in [true, false]:
+		var cols: Dictionary = home_colors if is_home else away_colors
 		for i in range(MITES_PER_TEAM):
-			var holder := Node2D.new()
-			holder.y_sort_enabled = true
-			props_root.add_child(holder)
-
-			var sprite := Sprite2D.new()
-			sprite.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
-			sprite.texture = Globals.skater_texture("light", "Skate Left")
-			sprite.region_enabled = true
-			sprite.region_rect = Rect2(0, 0, 192, 192)
-			var kid_scale: float = randf_range(0.42, 0.48)
-			sprite.scale = Vector2(kid_scale, kid_scale)
-			var jersey_num: int = randi_range(1, 98)
-			sprite.material = _create_mite_material(team_side, jersey_num)
-			holder.add_child(sprite)
-
+			var vis := SkaterVisual3D.new()
+			props_root.add_child(vis)
+			vis.build(cols, null, false)
+			vis.scale = Vector3.ONE * randf_range(0.48, 0.56)
 			var role: String = "goalie" if i == 0 else ("defense" if i <= 2 else "swarm")
-			var mite := {
-				"node": holder,
-				"sprite": sprite,
-				"home_jersey": team_side,
+			mites.append({
+				"node": vis,
+				"home_jersey": is_home,
 				"role": role,
-				"pos": Vector2.ZERO,
-				"vel": Vector2.ZERO,
-				"facing": Vector2(1.0, 0.0) if team_side else Vector2(-1.0, 0.0),
-				"step_counter": randf_range(0.0, 60.0),
+				"pos": Vector3.ZERO,
+				"vel": Vector3.ZERO,
 				"fall_timer": 0.0,
 				"pickup_cd": 0.0,
 				"shoot_timer": 0.0,
-				"wander_offset": Vector2(randf_range(-55.0, 55.0), randf_range(-55.0, 55.0)),
+				"wander_offset": Vector3(randf_range(-2.2, 2.2), 0.0, randf_range(-2.2, 2.2)),
 				"wander_timer": randf_range(0.5, 2.0),
-				"speed": randf_range(125.0, 165.0) if role != "goalie" else 135.0,
-			}
-			mites.append(mite)
+				"speed": randf_range(4.2, 5.6),
+			})
+
 
 func _spawn_puck() -> void:
-	puck_node = Sprite2D.new()
-	puck_node.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
-	puck_node.texture = PUCK_TEXTURE
-	puck_node.scale = Vector2(0.28, 0.28)
-	puck_node.z_index = 1
-	props_root.add_child(puck_node)
+	puck_mesh = MeshInstance3D.new()
+	var cyl := CylinderMesh.new()
+	cyl.top_radius = 0.16
+	cyl.bottom_radius = 0.16
+	cyl.height = 0.06
+	puck_mesh.mesh = cyl
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = Color(0.06, 0.06, 0.08)
+	puck_mesh.material_override = mat
+	props_root.add_child(puck_mesh)
+
 
 func _reset_faceoff() -> void:
 	puck_carrier_idx = -1
-	puck_pos = CENTER_POS
-	puck_vel = Vector2(randf_range(-35.0, 35.0), randf_range(-35.0, 35.0))
-	if puck_node:
-		puck_node.position = puck_pos
-
-	var home_idx: int = 0
-	var away_idx: int = 0
+	puck_pos = Vector3(0.0, 0.04, 0.0)
+	puck_vel = Vector3(randf_range(-1.5, 1.5), 0.0, randf_range(-1.5, 1.5))
+	if puck_mesh:
+		puck_mesh.position = puck_pos
+	var h_i: int = 0
+	var a_i: int = 0
 	for m in mites:
-		m["vel"] = Vector2.ZERO
+		m["vel"] = Vector3.ZERO
 		m["fall_timer"] = 0.0
 		m["pickup_cd"] = 0.35
 		m["shoot_timer"] = 0.0
-		var is_home: bool = m["home_jersey"]
-		var idx: int = home_idx if is_home else away_idx
-		if is_home:
-			home_idx += 1
+		var is_h: bool = m["home_jersey"]
+		var idx: int = h_i if is_h else a_i
+		if is_h:
+			h_i += 1
 		else:
-			away_idx += 1
-
-		var start_pos: Vector2
+			a_i += 1
+		var start_p: Vector3
 		if idx == 0:
-			start_pos = Vector2(LEFT_GOAL_X + 36.0 if is_home else RIGHT_GOAL_X - 36.0, GOAL_Y)
+			start_p = Vector3(LEFT_GOAL_X + 1.0 if is_h else RIGHT_GOAL_X - 1.0, 0.0, 0.0)
 		else:
-			var side_sign: float = -1.0 if is_home else 1.0
+			var sgn: float = -1.0 if is_h else 1.0
 			var col: int = int((idx - 1) / 3)
 			var row: int = (idx - 1) % 3
-			var x: float = CENTER_POS.x + side_sign * (55.0 + float(col) * 85.0 + randf_range(-14.0, 14.0))
-			var y: float = GOAL_Y + (float(row) - 1.0) * 115.0 + randf_range(-20.0, 20.0)
-			start_pos = Vector2(x, y)
+			start_p = Vector3(sgn * (2.0 + float(col) * 2.5), 0.0, (float(row) - 1.0) * 3.0)
+		m["pos"] = start_p
+		m["node"].position = start_p
 
-		m["pos"] = start_pos
-		m["facing"] = Vector2(1.0, 0.0) if is_home else Vector2(-1.0, 0.0)
-		m["node"].position = start_pos
 
 func _build_ui() -> void:
 	if manager == null or manager.ui_layer == null:
@@ -213,7 +180,7 @@ func _build_ui() -> void:
 	ui_panel.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
 	ui_panel.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	ui_panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
-	ui_panel.position = Vector2(0, -24)
+	ui_panel.position = Vector2(0, -48)
 	ui_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var style := StyleBoxFlat.new()
 	style.bg_color = Color(0.08, 0.11, 0.17, 0.90)
@@ -233,17 +200,17 @@ func _build_ui() -> void:
 
 	ui_title = Label.new()
 	ui_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	ui_title.add_theme_font_size_override("font_size", 26)
+	ui_title.add_theme_font_size_override("font_size", 24)
 	ui_title.add_theme_color_override("font_color", Color(1.0, 0.9, 0.25))
 	vbox.add_child(ui_title)
 
 	ui_sub = Label.new()
 	ui_sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	ui_sub.add_theme_font_size_override("font_size", 18)
+	ui_sub.add_theme_font_size_override("font_size", 17)
 	ui_sub.add_theme_color_override("font_color", Color(0.92, 0.95, 1.0))
 	vbox.add_child(ui_sub)
-
 	_update_ui_text()
+
 
 func _update_ui_text() -> void:
 	if ui_title == null or ui_sub == null:
@@ -253,15 +220,17 @@ func _update_ui_text() -> void:
 		ui_title.text = "MITES GOAL!  %s Home %d - %d %s Away" % [team_name, home_score, away_score, team_name]
 	else:
 		ui_title.text = "1ST INTERMISSION: MITES ON ICE!  (%d - %d)" % [home_score, away_score]
-	ui_sub.text = "%s Home vs %s Away (10 on 10)   |   Press SPACE to start Period 2" % [team_name, team_name]
+	ui_sub.text = "Click or Press SPACE to start Period 2"
+
 
 func _physics_process(delta: float) -> void:
 	if not active:
 		return
-
 	if celly_timer > 0.0:
 		celly_timer -= delta
-		_step_mites_celebration(delta)
+		for m in mites:
+			var vis: SkaterVisual3D = m["node"]
+			vis.animate(delta, 2.0, "", 0.0, false, false, m["home_jersey"] == celly_home_scored)
 		if celly_timer <= 0.0:
 			_reset_faceoff()
 			_update_ui_text()
@@ -270,236 +239,116 @@ func _physics_process(delta: float) -> void:
 	_step_mites_ai(delta)
 	_step_puck(delta)
 
-func _step_mites_celebration(delta: float) -> void:
-	for m in mites:
-		var is_scorer_team: bool = (m["home_jersey"] == celly_home_scored)
-		var pos: Vector2 = m["pos"]
-		var vel: Vector2 = m["vel"]
-		if is_scorer_team:
-			var wobble := Vector2(cos(float(Globals.ticks) * 0.1 + float(m["step_counter"])), sin(float(Globals.ticks) * 0.12 + float(m["step_counter"]))) * 75.0
-			vel = vel.lerp(wobble, delta * 4.0)
-		else:
-			vel = vel.lerp(Vector2.ZERO, delta * 4.0)
-		pos += vel * delta
-		pos.x = clampf(pos.x, MIN_X + 18.0, MAX_X - 18.0)
-		pos.y = clampf(pos.y, MIN_Y + 18.0, MAX_Y - 18.0)
-		m["pos"] = pos
-		m["vel"] = vel
-		m["node"].position = pos
-		_update_mite_visual(m, is_scorer_team)
 
 func _step_mites_ai(delta: float) -> void:
-	var count: int = mites.size()
-	for i in range(count):
+	for i in range(mites.size()):
 		var m: Dictionary = mites[i]
 		m["pickup_cd"] = maxf(0.0, float(m["pickup_cd"]) - delta)
 		m["wander_timer"] = float(m["wander_timer"]) - delta
 		if float(m["wander_timer"]) <= 0.0:
 			m["wander_timer"] = randf_range(0.7, 2.0)
-			m["wander_offset"] = Vector2(randf_range(-65.0, 65.0), randf_range(-65.0, 65.0))
+			m["wander_offset"] = Vector3(randf_range(-2.2, 2.2), 0.0, randf_range(-2.2, 2.2))
 
+		var vis: SkaterVisual3D = m["node"]
 		if float(m["fall_timer"]) > 0.0:
 			m["fall_timer"] = maxf(0.0, float(m["fall_timer"]) - delta)
-			m["vel"] = (m["vel"] as Vector2).lerp(Vector2.ZERO, delta * 5.0)
-			m["pos"] = (m["pos"] as Vector2) + (m["vel"] as Vector2) * delta
-			m["node"].position = m["pos"]
-			_update_mite_visual(m, false)
+			vis.animate(delta, 0.0, "", 0.0, true)
 			continue
 
-		var is_home: bool = m["home_jersey"]
+		var is_h: bool = m["home_jersey"]
 		var role: String = m["role"]
-		var pos: Vector2 = m["pos"]
-		var vel: Vector2 = m["vel"]
-		var attack_goal := Vector2(RIGHT_GOAL_X - 14.0, GOAL_Y) if is_home else Vector2(LEFT_GOAL_X + 14.0, GOAL_Y)
-		var defend_goal := Vector2(LEFT_GOAL_X + 32.0, GOAL_Y) if is_home else Vector2(RIGHT_GOAL_X - 32.0, GOAL_Y)
-		var is_carrier: bool = (i == puck_carrier_idx)
+		var pos: Vector3 = m["pos"]
+		var vel: Vector3 = m["vel"]
+		var attack_g := Vector3(RIGHT_GOAL_X, 0.0, 0.0) if is_h else Vector3(LEFT_GOAL_X, 0.0, 0.0)
+		var defend_g := Vector3(LEFT_GOAL_X + 1.0, 0.0, 0.0) if is_h else Vector3(RIGHT_GOAL_X - 1.0, 0.0, 0.0)
+		var target: Vector3 = puck_pos
 
-		var target: Vector2 = puck_pos
-		if is_carrier:
-			target = attack_goal + Vector2(0.0, sin(float(Globals.ticks) * 0.06 + float(i)) * 45.0)
+		if i == puck_carrier_idx:
+			target = attack_g
 			m["shoot_timer"] = float(m["shoot_timer"]) + delta
-			var dist_to_goal: float = pos.distance_to(attack_goal)
-			if dist_to_goal < 210.0 and (float(m["shoot_timer"]) > 0.55 or dist_to_goal < 110.0):
-				var aim_y: float = GOAL_Y + randf_range(-GOAL_HALF_HEIGHT * 0.85, GOAL_HALF_HEIGHT * 0.85)
-				var shot_dir: Vector2 = (Vector2(attack_goal.x, aim_y) - pos).normalized()
-				var shot_speed: float = randf_range(290.0, 410.0)
-				_release_puck(m, shot_dir * shot_speed)
-				Globals.play_sound_at("HitSlow", pos)
-			elif float(m["shoot_timer"]) > 1.4 and randf() < 0.05:
-				# Wild little mite pass/dump forward
-				var dump_dir: Vector2 = (attack_goal + Vector2(0.0, randf_range(-160.0, 160.0)) - pos).normalized()
-				_release_puck(m, dump_dir * randf_range(220.0, 300.0))
+			if pos.distance_to(attack_g) < 6.0 and float(m["shoot_timer"]) > 0.5:
+				var aim_z: float = randf_range(-GOAL_HALF_W * 0.8, GOAL_HALF_W * 0.8)
+				var sdir: Vector3 = (Vector3(attack_g.x, 0.0, aim_z) - pos).normalized()
+				puck_carrier_idx = -1
+				m["pickup_cd"] = 0.5
+				m["shoot_timer"] = 0.0
+				puck_vel = sdir * randf_range(9.0, 13.0)
 				Globals.play_sound_at("HitSlow", pos)
 		elif role == "goalie":
-			target = Vector2(defend_goal.x, clampf(puck_pos.y, GOAL_Y - 40.0, GOAL_Y + 40.0))
-		elif role == "defense":
-			var puck_in_my_half: bool = (puck_pos.x < CENTER_POS.x + 60.0) if is_home else (puck_pos.x > CENTER_POS.x - 60.0)
-			if puck_in_my_half:
-				target = puck_pos + (m["wander_offset"] as Vector2) * 0.45
-			else:
-				var home_x: float = CENTER_POS.x - 150.0 if is_home else CENTER_POS.x + 150.0
-				target = Vector2(home_x, clampf(puck_pos.y, MIN_Y + 70.0, MAX_Y - 70.0)) + (m["wander_offset"] as Vector2) * 0.5
+			target = Vector3(defend_g.x, 0.0, clampf(puck_pos.z, -1.0, 1.0))
 		else:
-			# Chaotic beehive swarm around the puck!
-			target = puck_pos + (m["wander_offset"] as Vector2) * (0.35 if pos.distance_to(puck_pos) < 110.0 else 0.9)
+			target = puck_pos + (m["wander_offset"] as Vector3) * 0.6
 
-		var desired: Vector2 = target - pos
-		var desired_vel: Vector2 = desired.normalized() * float(m["speed"]) if desired.length() > 8.0 else Vector2.ZERO
-
-		# Soft separation so 20 kids stay visible and bouncy
-		var sep := Vector2.ZERO
-		for j in range(count):
-			if i == j:
-				continue
-			var other: Dictionary = mites[j]
-			var diff: Vector2 = pos - (other["pos"] as Vector2)
-			var dist_sq: float = diff.length_squared()
-			if dist_sq > 0.01 and dist_sq < 676.0: # 26px radius
-				var d: float = sqrt(dist_sq)
-				sep += (diff / d) * (26.0 - d) * 6.0
-				# Occasional playful mite tumble when colliding with opposing mite
-				if other["home_jersey"] != is_home and d < 18.0 and randf() < 0.012:
-					if is_carrier:
-						_release_puck(m, Vector2(randf_range(-140.0, 140.0), randf_range(-140.0, 140.0)))
-					m["fall_timer"] = randf_range(0.65, 1.15)
-					Globals.play_sound_at("Bump", pos)
-
-		vel = vel.lerp(desired_vel + sep, clampf(delta * 4.5, 0.0, 1.0))
+		var desired: Vector3 = target - pos
+		desired.y = 0.0
+		var d_vel: Vector3 = desired.normalized() * float(m["speed"]) if desired.length() > 0.3 else Vector3.ZERO
+		vel = vel.lerp(d_vel, clampf(delta * 4.5, 0.0, 1.0))
 		pos += vel * delta
-		pos.x = clampf(pos.x, MIN_X + 18.0, MAX_X - 18.0)
-		pos.y = clampf(pos.y, MIN_Y + 18.0, MAX_Y - 18.0)
-
-		# Keep skaters from standing inside the back of the nets
-		if pos.x < LEFT_GOAL_X + 6.0 and absf(pos.y - GOAL_Y) < GOAL_HALF_HEIGHT:
-			pos.x = LEFT_GOAL_X + 6.0
-		elif pos.x > RIGHT_GOAL_X - 6.0 and absf(pos.y - GOAL_Y) < GOAL_HALF_HEIGHT:
-			pos.x = RIGHT_GOAL_X - 6.0
-
-		if vel.length() > 10.0:
-			m["facing"] = vel.normalized()
-			m["step_counter"] = float(m["step_counter"]) + delta * 60.0
-
+		pos.x = clampf(pos.x, MIN_X + 0.6, MAX_X - 0.6)
+		pos.z = clampf(pos.z, MIN_Z + 0.6, MAX_Z - 0.6)
 		m["pos"] = pos
 		m["vel"] = vel
-		m["node"].position = pos
-		_update_mite_visual(m, false)
+		vis.position = pos
+		if vel.length() > 0.3:
+			vis.rotation.y = atan2(vel.x, vel.z)
+		vis.animate(delta, vel.length(), "")
 
-func _release_puck(m: Dictionary, velocity: Vector2) -> void:
-	puck_carrier_idx = -1
-	m["pickup_cd"] = 0.45
-	m["shoot_timer"] = 0.0
-	puck_vel = velocity
 
 func _step_puck(delta: float) -> void:
 	if puck_carrier_idx >= 0 and puck_carrier_idx < mites.size():
-		var carrier: Dictionary = mites[puck_carrier_idx]
-		var c_pos: Vector2 = carrier["pos"]
-		var c_face: Vector2 = carrier["facing"]
-		puck_pos = c_pos + c_face * 15.0 + Vector2(0.0, 12.0)
-		puck_vel = carrier["vel"]
-		if puck_node:
-			puck_node.position = puck_pos
-		# Opposing mites can poke the puck loose
-		for idx in range(mites.size()):
-			if idx == puck_carrier_idx:
-				continue
-			var m: Dictionary = mites[idx]
-			if float(m["fall_timer"]) > 0.0 or float(m["pickup_cd"]) > 0.0:
-				continue
-			if m["home_jersey"] != carrier["home_jersey"] and (m["pos"] as Vector2).distance_to(puck_pos) < 22.0:
-				if randf() < 0.08:
-					carrier["pickup_cd"] = 0.55
-					puck_carrier_idx = idx
-					m["shoot_timer"] = 0.0
-					Globals.play_sound_at("HitSlow", puck_pos)
-					break
+		var c: Dictionary = mites[puck_carrier_idx]
+		var cvel: Vector3 = c["vel"]
+		var fwd: Vector3 = cvel.normalized() if cvel.length() > 0.2 else Vector3.RIGHT
+		puck_pos = (c["pos"] as Vector3) + fwd * 0.55 + Vector3(0.0, 0.04, 0.0)
+		if puck_mesh:
+			puck_mesh.position = puck_pos
 		return
 
-	# Loose puck physics
 	puck_pos += puck_vel * delta
-	puck_vel = puck_vel.lerp(Vector2.ZERO, clampf(delta * 1.15, 0.0, 1.0))
+	puck_vel = puck_vel.lerp(Vector3.ZERO, clampf(delta * 1.1, 0.0, 1.0))
 
-	# Check goals in closer nets!
-	if absf(puck_pos.y - GOAL_Y) <= GOAL_HALF_HEIGHT - 4.0:
-		if puck_pos.x <= LEFT_GOAL_X + 6.0 and puck_pos.x >= LEFT_GOAL_X - 34.0 and puck_vel.x < 0.0:
-			_on_mites_goal(false) # Away jersey team scored on left net
+	if absf(puck_pos.z) <= GOAL_HALF_W:
+		if puck_pos.x <= LEFT_GOAL_X and puck_vel.x < 0.0:
+			_on_mites_goal(false)
 			return
-		elif puck_pos.x >= RIGHT_GOAL_X - 6.0 and puck_pos.x <= RIGHT_GOAL_X + 34.0 and puck_vel.x > 0.0:
-			_on_mites_goal(true) # Home jersey team scored on right net
+		elif puck_pos.x >= RIGHT_GOAL_X and puck_vel.x > 0.0:
+			_on_mites_goal(true)
 			return
 
-	# Bounce off mini-rink walls
-	if puck_pos.x < MIN_X + 10.0:
-		puck_pos.x = MIN_X + 10.0
+	if puck_pos.x < MIN_X + 0.35:
+		puck_pos.x = MIN_X + 0.35
 		puck_vel.x = absf(puck_vel.x) * 0.8
-	elif puck_pos.x > MAX_X - 10.0:
-		puck_pos.x = MAX_X - 10.0
+	elif puck_pos.x > MAX_X - 0.35:
+		puck_pos.x = MAX_X - 0.35
 		puck_vel.x = -absf(puck_vel.x) * 0.8
+	if puck_pos.z < MIN_Z + 0.35:
+		puck_pos.z = MIN_Z + 0.35
+		puck_vel.z = absf(puck_vel.z) * 0.8
+	elif puck_pos.z > MAX_Z - 0.35:
+		puck_pos.z = MAX_Z - 0.35
+		puck_vel.z = -absf(puck_vel.z) * 0.8
 
-	if puck_pos.y < MIN_Y + 10.0:
-		puck_pos.y = MIN_Y + 10.0
-		puck_vel.y = absf(puck_vel.y) * 0.8
-	elif puck_pos.y > MAX_Y - 10.0:
-		puck_pos.y = MAX_Y - 10.0
-		puck_vel.y = -absf(puck_vel.y) * 0.8
+	if puck_mesh:
+		puck_mesh.position = puck_pos
 
-	if puck_node:
-		puck_node.position = puck_pos
-
-	# Check puck pickup / tiny goalie save
 	for idx in range(mites.size()):
 		var m: Dictionary = mites[idx]
 		if float(m["fall_timer"]) > 0.0 or float(m["pickup_cd"]) > 0.0:
 			continue
-		var dist: float = (m["pos"] as Vector2).distance_to(puck_pos)
-		if dist < 24.0:
-			if m["role"] == "goalie" and puck_vel.length() > 140.0:
-				# Mini goalie kick save!
-				var clear_dir := Vector2(1.0 if m["home_jersey"] else -1.0, randf_range(-0.7, 0.7)).normalized()
-				puck_vel = clear_dir * 260.0
-				m["pickup_cd"] = 0.4
-				Globals.play_sound_at("Bump", puck_pos)
-				break
+		if (m["pos"] as Vector3).distance_to(puck_pos) < 0.85:
 			puck_carrier_idx = idx
 			m["shoot_timer"] = 0.0
 			break
 
+
 func _on_mites_goal(home_jersey_scored: bool) -> void:
 	puck_carrier_idx = -1
-	puck_vel = Vector2.ZERO
+	puck_vel = Vector3.ZERO
 	celly_timer = 1.9
 	celly_home_scored = home_jersey_scored
 	if home_jersey_scored:
 		home_score += 1
 	else:
 		away_score += 1
-	Globals.play_sound_at("GoalHome", CENTER_POS, true)
+	Globals.play_sound_at("GoalHome", Vector3.ZERO, true)
 	_update_ui_text()
-
-func _update_mite_visual(m: Dictionary, celebrating: bool) -> void:
-	var sprite: Sprite2D = m["sprite"]
-	var facing: Vector2 = m["facing"]
-	var speed: float = (m["vel"] as Vector2).length()
-	var anim_name: String = "Skate Left"
-	var frame: int = 0
-	var flip_h: bool = (facing.x > 0.0)
-
-	if float(m["fall_timer"]) > 0.0:
-		anim_name = "Die 1"
-		frame = 0
-	elif celebrating:
-		anim_name = "Celly 1"
-		frame = int(Globals.ticks / 8.0) % 6
-	else:
-		if speed > 12.0:
-			frame = int(float(m["step_counter"]) / 8.0) % 6
-		if absf(facing.x) < absf(facing.y):
-			flip_h = false
-			anim_name = "Skate Up" if facing.y < 0.0 else "Skate Down"
-		else:
-			anim_name = "Skate Left"
-
-	sprite.flip_h = flip_h
-	sprite.texture = Globals.skater_texture("light", anim_name)
-	sprite.region_rect = Rect2(frame * 192, 0, 192, 192)
-	Globals.apply_logo_offset(sprite.material, anim_name, frame, flip_h)

@@ -37,12 +37,12 @@ const GAMEPAD_ACTIONS: Array[String] = [
 ]
 
 const ACTION_LABELS: Dictionary = {
-	"skate_up": "Skate Up",
-	"skate_down": "Skate Down",
+	"skate_up": "Skate Forward",
+	"skate_down": "Skate Back",
 	"skate_left": "Skate Left",
 	"skate_right": "Skate Right",
-	"shoot": "Shoot (Fight: Cross)",
-	"pass": "Pass (Fight: Uppercut)",
+	"shoot": "Blade Loft / High Shot (Fight: Cross)",
+	"pass": "Call for Pass (Fight: Uppercut)",
 	"check": "Check (Fight: Jab)",
 	"grab": "Grab / Hold (Fight: Block)",
 	"sprint": "Sprint (Fight: Block)",
@@ -50,17 +50,34 @@ const ACTION_LABELS: Dictionary = {
 }
 
 const ACTION_SHORT_LABELS: Dictionary = {
-	"skate_up": "Up",
-	"skate_down": "Down",
+	"skate_up": "Fwd",
+	"skate_down": "Back",
 	"skate_left": "Left",
 	"skate_right": "Right",
-	"shoot": "Shoot",
-	"pass": "Pass",
+	"shoot": "Loft",
+	"pass": "Call",
 	"check": "Check",
 	"grab": "Grab",
 	"sprint": "Sprint",
 	"swap": "Swap",
 }
+
+# Shared 3D Rink Geometry Constants (meters)
+const RINK_HALF_LENGTH: float = 30.0
+const RINK_HALF_WIDTH: float = 14.0
+const RINK_CORNER_RADIUS: float = 7.5
+const HOME_GOAL_X: float = -23.5
+const AWAY_GOAL_X: float = 23.5
+const GOAL_HALF_WIDTH: float = 1.25
+const GOAL_HEIGHT: float = 1.45
+const GOAL_DEPTH: float = 1.25
+const BLUE_LINE_X: float = 7.8
+const FACEOFF_ZONE_X: float = 16.5
+const FACEOFF_ZONE_Z: float = 6.2
+const BENCH_Z: float = -14.2
+const HOME_BENCH_X: float = -6.5
+const AWAY_BENCH_X: float = 6.5
+const PENALTY_BOX_Z: float = 14.6
 
 const DEFAULT_KB1_BINDINGS: Dictionary = {
 	"skate_up": KEY_W,
@@ -563,18 +580,49 @@ func _unhandled_input(event: InputEvent) -> void:
 				manager.toggle_pause()
 				get_viewport().set_input_as_handled()
 
-func get_closest_node(from_position: Vector2, group_name: String) -> Node2D:
+func get_closest_node(from_position, group_name: String) -> Node:
 	var nodes = get_tree().get_nodes_in_group(group_name)
 	if nodes.is_empty():
 		return null
-	var closest_node = null
+	var closest_node: Node = null
 	var min_distance: float = INF
-	for node in nodes:
-		var distance = from_position.distance_squared_to(node.global_position)
-		if distance < min_distance:
-			min_distance = distance
-			closest_node = node
+	if from_position is Vector3:
+		for node in nodes:
+			if node is Node3D:
+				var distance: float = from_position.distance_squared_to(node.global_position)
+				if distance < min_distance:
+					min_distance = distance
+					closest_node = node
+	else:
+		for node in nodes:
+			if node is Node2D:
+				var distance: float = from_position.distance_squared_to(node.global_position)
+				if distance < min_distance:
+					min_distance = distance
+					closest_node = node
 	return closest_node
+
+func get_team_colors(team_index: int, is_home: bool) -> Dictionary:
+	var idx: int = clampi(team_index, 0, StatBook.TEAMS.size() - 1)
+	var td: Dictionary = StatBook.TEAMS[idx]
+	if is_home:
+		return {
+			"helmet": td["head_color"],
+			"jersey": td["body_color"],
+			"sleeve": td["body_color"],
+			"pants": td["foot_color"],
+		}
+	return {
+		"helmet": td.get("away_head_color", td["head_color"]),
+		"jersey": td.get("away_body_color", td["body_color"]),
+		"sleeve": td["body_color"],
+		"pants": td.get("away_foot_color", td["foot_color"]),
+	}
+
+func get_team_logo_texture(team_index: int) -> Texture2D:
+	var idx: int = clampi(team_index, 0, StatBook.TEAMS.size() - 1)
+	var logo_id = StatBook.TEAMS[idx].get("logo", 1)
+	return load("res://sprites/logos/Clip {0}.png".format([logo_id]))
 
 func swap_colors_in_texture_referee(tex: Texture2D) -> ImageTexture:
 	var img: Image = tex.get_image().duplicate()
@@ -614,18 +662,27 @@ func swap_color_in_texture(tex: Texture2D, from_col: Color, to_col: Color) -> Im
 	# Create a new ImageTexture from the modified Image
 	return ImageTexture.create_from_image(img)
 
-func play_sound_at(sound: String, place: Vector2, twang: bool = true) -> void:
+func play_sound_at(sound: String, place = Vector3.ZERO, twang: bool = true) -> void:
 	if not sounds.has(sound):
 		return
 	if sfx_volume <= 0.001:
 		return
-	sounds[sound].global_position = place
-	sounds[sound].volume_db = linear_to_db(clampf(sfx_volume, 0.001, 1.0))
+	var player_node: AudioStreamPlayer2D = sounds[sound]
+	var atten: float = 1.0
+	if place is Vector3:
+		var cam3d: Camera3D = get_viewport().get_camera_3d()
+		if cam3d != null:
+			var dist: float = cam3d.global_position.distance_to(place)
+			atten = clampf(1.0 - maxf(0.0, dist - 8.0) / 55.0, 0.25, 1.0)
+		player_node.global_position = get_viewport().get_visible_rect().size * 0.5
+	elif place is Vector2:
+		player_node.global_position = place
+	player_node.volume_db = linear_to_db(clampf(sfx_volume * atten, 0.001, 1.0))
 	if twang:
-		sounds[sound].pitch_scale = randf_range(0.9, 1.1)
+		player_node.pitch_scale = randf_range(0.9, 1.1)
 	else:
-		sounds[sound].pitch_scale = 1.0
-	sounds[sound].play()
+		player_node.pitch_scale = 1.0
+	player_node.play()
 
 func clear_match_stats() -> void:
 	scorer_stats.clear()
@@ -1181,9 +1238,7 @@ func get_device_display_name(device_id: int) -> String:
 
 func get_controls_summary_short(device_id: int) -> String:
 	var sh: String = format_device_binding(device_id, "shoot")
-	var pa: String = format_device_binding(device_id, "pass")
 	var ch: String = format_device_binding(device_id, "check")
-	var sp: String = format_device_binding(device_id, "sprint")
 	if is_keyboard_device(device_id):
 		var mv: String = "%s%s%s%s" % [
 			format_device_binding(device_id, "skate_up"),
@@ -1198,8 +1253,8 @@ func get_controls_summary_short(device_id: int) -> String:
 				format_device_binding(device_id, "skate_down"),
 				format_device_binding(device_id, "skate_right"),
 			]
-		return "Move:%s  Shoot:%s  Pass:%s  Check:%s" % [mv, sh, pa, ch]
-	return "Shoot:%s  Pass:%s  Check:%s  Sprint:%s" % [sh, pa, ch, sp]
+		return "Move:%s  Stick:Mouse  Loft:LMB/%s  Check:%s" % [mv, sh, ch]
+	return "Move:L-Stick  Stick:R-Stick  Loft:RT/%s  Check:%s" % [sh, ch]
 
 
 func get_pause_controls_text() -> String:
@@ -1216,19 +1271,19 @@ func get_pause_controls_text() -> String:
 			pad_id = dev
 			break
 	return (
-		"CONTROLS (Keyboard / Gamepad)\n"
-		+ "Move: %s / L-Stick  |  Shoot: %s / %s  |  Pass: %s / %s\n" % [
-			kb_move,
+		"3D MANUAL STICK CONTROLS (Keyboard+Mouse / Gamepad)\n"
+		+ "Skate: %s / L-Stick  |  Stick Angle & Hit Puck: Mouse / R-Stick\n" % [kb_move]
+		+ "Open Blade (Loft Shot): LMB or %s / RT or %s  |  Camera: RMB Drag & C\n" % [
 			format_device_binding(DEVICE_KEYBOARD_1, "shoot"), format_device_binding(pad_id, "shoot"),
-			format_device_binding(DEVICE_KEYBOARD_1, "pass"), format_device_binding(pad_id, "pass"),
 		]
-		+ "Check: %s / %s  |  Grab: %s / %s  |  Sprint: %s / %s  |  Swap: %s / %s\n" % [
+		+ "Check: %s / %s  |  Grab: %s / %s  |  Sprint: %s / %s  |  Swap: %s / %s  |  Call Pass: %s / %s\n" % [
 			format_device_binding(DEVICE_KEYBOARD_1, "check"), format_device_binding(pad_id, "check"),
 			format_device_binding(DEVICE_KEYBOARD_1, "grab"), format_device_binding(pad_id, "grab"),
 			format_device_binding(DEVICE_KEYBOARD_1, "sprint"), format_device_binding(pad_id, "sprint"),
 			format_device_binding(DEVICE_KEYBOARD_1, "swap"), format_device_binding(pad_id, "swap"),
+			format_device_binding(DEVICE_KEYBOARD_1, "pass"), format_device_binding(pad_id, "pass"),
 		]
-		+ "Fight: Check=Jab, Shoot=Cross, Pass=Uppercut, Grab/Sprint=Block"
+		+ "Fight: Check=Jab, Loft=Cross, Call=Uppercut, Grab/Sprint=Block"
 	)
 
 

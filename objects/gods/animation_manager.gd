@@ -22,34 +22,34 @@ enum Phase {
 	SHOOTOUT_RESULT
 }
 
-var lights: Node
 var current_phase: Phase = Phase.PRE_GAME_SKATE
 var phase_timer: float = 0.0
-var manager: Node = null
+var manager: Manager = null
 var scoring_team_home: bool = false
+var _puck_dropped_for_faceoff: bool = false
+
 
 func _ready() -> void:
-	manager = get_parent()
+	manager = get_parent() as Manager
 	set_phase(Phase.PRE_GAME_SKATE)
-	lights = get_tree().root.get_node_or_null("Rink/Lights")
+
 
 func _unhandled_input(event: InputEvent) -> void:
 	if current_phase == Phase.INTERMISSION_MITES:
 		if phase_timer > 0.0:
 			return
-		var press_space: bool = (event is InputEventKey and event.pressed and not event.is_echo() and (event.keycode == KEY_SPACE or event.physical_keycode == KEY_SPACE)) \
+		var press_start: bool = (event is InputEventKey and event.pressed and not event.is_echo() and (event.keycode == KEY_SPACE or event.physical_keycode == KEY_SPACE or event.keycode == KEY_ENTER)) \
+			or (event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT) \
 			or event.is_action_pressed("shoot")
 		var press_joy: bool = (event is InputEventJoypadButton and event.pressed and not event.is_echo() and (event.button_index == JOY_BUTTON_A or event.button_index == JOY_BUTTON_X))
-		if press_space or press_joy:
+		if press_start or press_joy:
 			if manager and manager.has_method("stop_mites_intermission"):
 				manager.stop_mites_intermission()
 			get_viewport().set_input_as_handled()
 			set_phase(Phase.PRE_PERIOD_LERP)
 		return
 
-	if current_phase != Phase.REPLAY:
-		return
-	if not manager:
+	if current_phase != Phase.REPLAY or not manager:
 		return
 	if event.is_action_pressed("ui_cancel"):
 		return
@@ -59,6 +59,8 @@ func _unhandled_input(event: InputEvent) -> void:
 		skip_device_id = event.device
 	elif event is InputEventJoypadMotion and (event.axis == JOY_AXIS_TRIGGER_LEFT or event.axis == JOY_AXIS_TRIGGER_RIGHT) and event.axis_value > 0.55:
 		skip_device_id = event.device
+	elif event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+		skip_device_id = Globals.DEVICE_KEYBOARD_1
 	elif not (event is InputEventJoypadButton) and not (event is InputEventJoypadMotion):
 		if Globals.player_devices.has(Globals.DEVICE_KEYBOARD_2) and Globals.is_keyboard_action_event(Globals.DEVICE_KEYBOARD_2, event):
 			skip_device_id = Globals.DEVICE_KEYBOARD_2
@@ -74,17 +76,35 @@ func _unhandled_input(event: InputEvent) -> void:
 		if all_skipped:
 			_finish_replay()
 
+
 func _finish_replay() -> void:
 	if manager and manager.has_method("stop_replay"):
 		manager.stop_replay()
 	if manager and manager.has_method("hide_goal_banner"):
 		manager.hide_goal_banner()
-	# Sudden-death OT goal ends the match right after replay
 	if manager and manager.has_method("is_overtime_active") and manager.is_overtime_active() and manager.home_score != manager.away_score:
 		Globals.match_ended_in = "OT"
 		manager.finish_match()
 		return
 	set_phase(Phase.FACE_OFF)
+
+
+func _any_start_pressed() -> bool:
+	if Input.is_action_just_pressed("ui_accept") or Input.is_action_just_pressed("pass") \
+			or Input.is_action_just_pressed("shoot") or Input.is_action_just_pressed("swap") \
+			or Input.is_action_just_pressed("check") or Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
+		return true
+	for device in Globals.player_devices:
+		if device >= 0 and Globals.is_joy_any_action_pressed(device):
+			return true
+		elif device == Globals.DEVICE_KEYBOARD_2:
+			var kb2: Dictionary = Globals.get_keyboard_bindings(device)
+			for act in Globals.GAMEPAD_ACTIONS:
+				var kc: int = int(kb2.get(act, 0))
+				if kc > 0 and Input.is_physical_key_pressed(kc as Key):
+					return true
+	return false
+
 
 func _process(delta: float) -> void:
 	if current_phase == Phase.PLAYING or current_phase == Phase.FIGHT:
@@ -99,67 +119,50 @@ func _process(delta: float) -> void:
 
 	match current_phase:
 		Phase.PRE_GAME_SKATE:
-			var start = false
-			if Input.is_action_just_pressed("ui_accept") or Input.is_action_just_pressed("pass") \
-					or Input.is_action_just_pressed("shoot") or Input.is_action_just_pressed("swap") \
-					or Input.is_action_just_pressed("check"):
-				start = true
-			for device in Globals.player_devices:
-				if device >= 0 and Globals.is_joy_any_action_pressed(device):
-					start = true
-				elif device == Globals.DEVICE_KEYBOARD_2:
-					var kb2: Dictionary = Globals.get_keyboard_bindings(device)
-					for act in Globals.GAMEPAD_ACTIONS:
-						var kc: int = int(kb2.get(act, 0))
-						if kc > 0 and Input.is_physical_key_pressed(kc as Key):
-							start = true
-							break
-
-			if lights:
-				for i in range(0, min(3, lights.get_child_count())):
-					var light: PointLight2D = lights.get_children()[i]
-					var idx: int = i + 1
-					var radius_large = 60 + idx * 9
-					var radius_small = 30 - idx * 4
-					var dist = 40 + idx * 20
-					var scale_val = 3
-					var time = Globals.ticks / (90.0 - idx)
-					var diff = radius_large - radius_small
-					var mult = diff / radius_small * time
-					var x = (diff * cos(time) + dist * cos(mult)) * scale_val
-					var y = (diff * sin(time) + dist * sin(mult)) * scale_val
-					light.global_position = Vector2(1000 + x, 512 + y)
-			if start:
+			var rb: RinkBuilder3D = manager.get_rink_builder() if manager else null
+			if rb and rb.lights_node:
+				var spots := rb.lights_node.get_children()
+				for i in range(mini(3, spots.size())):
+					var spot := spots[i] as SpotLight3D
+					if spot == null:
+						continue
+					var idx: float = float(i + 1)
+					var t: float = float(Globals.ticks) / (65.0 - idx * 8.0)
+					var lx: float = cos(t + idx * 2.1) * 16.0
+					var lz: float = sin(t * 1.4 + idx) * 8.5
+					spot.global_position = Vector3(lx, 11.0, lz)
+			if _any_start_pressed():
 				set_phase(Phase.PRE_GAME_LERP)
-				var cm := get_tree().root.get_node_or_null("Rink/CanvasModulate")
-				if cm:
-					cm.color = Color.WHITE
-				if lights:
-					for i in range(0, min(3, lights.get_child_count())):
-						lights.get_children()[i].visible = false
+				if rb:
+					rb.set_pregame_darkness(false)
+
 		Phase.PRE_GAME_LERP:
-			if phase_timer <= 0:
+			if phase_timer <= 0.0:
 				set_phase(Phase.FACE_OFF)
+
 		Phase.POST_GOAL_SKATE:
-			if phase_timer <= 0:
+			if phase_timer <= 0.0:
 				set_phase(Phase.POST_GOAL_LERP)
+
 		Phase.POST_GOAL_LERP:
-			if phase_timer <= 0:
+			if phase_timer <= 0.0:
 				set_phase(Phase.REPLAY)
+
 		Phase.REPLAY:
-			if manager and manager.has_method("are_all_players_skipping_replay") \
-					and manager.are_all_players_skipping_replay():
+			if manager and manager.are_all_players_skipping_replay():
 				_finish_replay()
+
 		Phase.POST_PERIOD_SKATE_OUT:
-			if phase_timer <= 0:
+			if phase_timer <= 0.0:
 				set_phase(Phase.POST_PERIOD_WAIT)
+
 		Phase.POST_PERIOD_WAIT:
-			if phase_timer <= 0:
+			if phase_timer <= 0.0:
 				if manager.current_period >= 3:
 					if manager.home_score != manager.away_score:
 						manager.finish_match()
 					else:
-						var action: String = manager.get_next_tiebreaker_action() if manager.has_method("get_next_tiebreaker_action") else "finish_tie"
+						var action: String = manager.get_next_tiebreaker_action()
 						if action == "start_playoff_ot":
 							manager.prepare_overtime(false)
 							set_phase(Phase.PRE_PERIOD_SKATE)
@@ -174,68 +177,70 @@ func _process(delta: float) -> void:
 					set_phase(Phase.INTERMISSION_MITES)
 				else:
 					set_phase(Phase.PRE_PERIOD_SKATE)
+
 		Phase.INTERMISSION_MITES:
 			pass
+
 		Phase.PRE_PERIOD_SKATE:
-			var start = false
-			if Input.is_action_just_pressed("ui_accept") or Input.is_action_just_pressed("pass") \
-					or Input.is_action_just_pressed("shoot") or Input.is_action_just_pressed("swap") \
-					or Input.is_action_just_pressed("check"):
-				start = true
-			for device in Globals.player_devices:
-				if device >= 0 and Globals.is_joy_any_action_pressed(device):
-					start = true
-				elif device == Globals.DEVICE_KEYBOARD_2:
-					var kb2: Dictionary = Globals.get_keyboard_bindings(device)
-					for act in Globals.GAMEPAD_ACTIONS:
-						var kc: int = int(kb2.get(act, 0))
-						if kc > 0 and Input.is_physical_key_pressed(kc as Key):
-							start = true
-							break
-			if start:
+			if _any_start_pressed() or phase_timer <= 0.0:
 				set_phase(Phase.PRE_PERIOD_LERP)
+
 		Phase.PRE_PERIOD_LERP:
-			if phase_timer <= 0:
+			if phase_timer <= 0.0:
 				manager.current_period += 1
-				manager.time_remaining = manager.get_period_duration(manager.current_period) if manager.has_method("get_period_duration") else Globals.period_length
+				manager.time_remaining = manager.get_period_duration(manager.current_period)
 				set_phase(Phase.FACE_OFF)
+
 		Phase.PRE_PENALTY_SKATE:
-			if phase_timer <= 0:
+			if phase_timer <= 0.0:
 				set_phase(Phase.PRE_PENALTY_LERP)
+
 		Phase.PRE_PENALTY_LERP:
-			if phase_timer <= 0:
+			if phase_timer <= 0.0:
 				set_phase(Phase.FACE_OFF)
+
 		Phase.FACE_OFF:
-			if phase_timer <= 1.0 and phase_timer + delta > 1.0:
-				var referees = get_tree().get_nodes_in_group("referees")
-				for ref in referees:
+			if phase_timer <= 0.8 and phase_timer + delta > 0.8:
+				for ref in get_tree().get_nodes_in_group("referees"):
 					if ref.has_method("shake"):
 						ref.shake()
 
-			if phase_timer <= 0:
-				var pucks = get_tree().get_nodes_in_group("pucks")
-				for p in pucks:
-					p.freeze = false
-				var has_faceoff_skater: bool = false
-				for s in get_tree().get_nodes_in_group("skaters"):
-					if s is Skater and s.anim_state == "face_off" and not s.ot_benched:
-						has_faceoff_skater = true
-						break
-				if not has_faceoff_skater:
-					set_phase(Phase.PLAYING)
+			if phase_timer <= 0.0 and not _puck_dropped_for_faceoff:
+				_puck_dropped_for_faceoff = true
+				# Physical 3D puck drop from mid-air onto the faceoff dot!
+				for p in get_tree().get_nodes_in_group("pucks"):
+					if p is Puck:
+						p.freeze = false
+						p.colidable = true
+						p.linear_velocity = Vector3(0.0, -2.5, 0.0)
+				Globals.play_sound_at("Blip2", Vector3.ZERO, false)
+			elif _puck_dropped_for_faceoff and phase_timer <= -1.8:
+				# Fallback to live play if nobody hits the puck after 1.8s
+				set_phase(Phase.PLAYING)
+
 		Phase.SHOOTOUT_SETUP:
-			if phase_timer <= 0:
+			if phase_timer <= 0.0:
 				set_phase(Phase.SHOOTOUT_ACTIVE)
+
 		Phase.SHOOTOUT_RESULT:
-			if phase_timer <= 0:
-				if manager and manager.has_method("advance_shootout_turn"):
+			if phase_timer <= 0.0:
+				if manager:
 					manager.advance_shootout_turn()
+
+
+func _set_boards_disabled(disabled: bool) -> void:
+	if manager:
+		var rb := manager.get_rink_builder()
+		if rb:
+			rb.set_boards_disabled(disabled)
+
 
 func set_phase(new_phase: Phase) -> void:
 	current_phase = new_phase
+	_puck_dropped_for_faceoff = false
 
-	var skaters = get_tree().get_nodes_in_group("skaters")
-	var pucks = get_tree().get_nodes_in_group("pucks")
+	var skaters := get_tree().get_nodes_in_group("skaters")
+	var pucks := get_tree().get_nodes_in_group("pucks")
 
 	if new_phase != Phase.POST_GOAL_SKATE and new_phase != Phase.POST_GOAL_LERP and new_phase != Phase.SHOOTOUT_RESULT:
 		for s in skaters:
@@ -244,66 +249,60 @@ func set_phase(new_phase: Phase) -> void:
 
 	match current_phase:
 		Phase.PRE_GAME_SKATE:
-			phase_timer = 3.0
-			var circle = true
+			phase_timer = 999.0
+			var rb := manager.get_rink_builder() if manager else null
+			if rb:
+				rb.set_pregame_darkness(true)
+			if manager:
+				manager.show_banner("WARMUPS — Click or Press SPACE to Start!", Color(0.45, 0.88, 1.0), 8.0)
+			var circle: bool = true
 			for s in skaters:
-				if "anim_state" in s:
-					if s.is_out_of_play():
-						continue
+				if s is Skater and not s.is_out_of_play():
 					s.anim_state = "skating_circle" if circle else "skating_figure8"
 					circle = not circle
 			for p in pucks:
 				p.visible = false
 				p.freeze = true
-				if "colidable" in p:
-					p.colidable = false
+				p.colidable = false
 
 		Phase.PRE_GAME_LERP:
-			phase_timer = 1.5
+			phase_timer = 1.4
 			for s in skaters:
-				if "anim_state" in s:
-					if s.is_out_of_play():
-						continue
+				if s is Skater and not s.is_out_of_play():
 					s.anim_state = "lerping"
 
 		Phase.REPLAY:
-			if manager and manager.has_method("start_replay"):
+			if manager:
 				manager.start_replay()
 
 		Phase.PLAYING:
-			($"../../Boards/BoardsCollision").disabled = false
+			_set_boards_disabled(false)
 			for s in skaters:
-				if "anim_state" in s:
-					if s.is_out_of_play():
-						continue
+				if s is Skater and not s.is_out_of_play():
 					s.anim_state = ""
-					if "base_initial_position" in s:
-						s.initial_position = s.base_initial_position
-
-			var referees = get_tree().get_nodes_in_group("referees")
-			for ref in referees:
-				if "anim_state" in ref:
-					ref.anim_state = ""
-
+					s.initial_position = s.base_initial_position
+			for ref in get_tree().get_nodes_in_group("referees"):
+				ref.anim_state = ""
 			for p in pucks:
 				p.visible = true
-				if p.posessor == null:
-					p.freeze = false
-				if "colidable" in p:
-					p.colidable = true
+				p.freeze = false
+				p.colidable = true
 
 		Phase.FACE_OFF:
-			phase_timer = randf_range(3.5, 6.5)
-			($"../../Boards/BoardsCollision").disabled = false
+			phase_timer = randf_range(2.2, 3.6)
+			_set_boards_disabled(false)
 			if manager:
 				for child in manager.get_children():
 					if child is Goalie and child.pulled:
 						child.return_to_net()
+					elif child is Goalie:
+						child.home()
+
 			skaters = get_tree().get_nodes_in_group("skaters")
-			var team_has_penalty = false
+			var team_has_penalty: bool = false
 			for s in skaters:
-				if "anim_state" in s:
-					if s is Skater and s.is_in_penalty() and s.penalty_time <= 0.0:
+				if s is Skater:
+					if s.is_in_penalty() and s.penalty_time <= 0.0:
 						s.finish_expired_penalty()
 					if s.is_in_penalty():
 						team_has_penalty = true
@@ -311,138 +310,119 @@ func set_phase(new_phase: Phase) -> void:
 					if s.ot_benched:
 						continue
 					s.anim_state = "face_off"
-					if s is Skater:
-						s.release_grab()
-						s.charging = false
-						s.sprinting = false
-						s.checking = 0
-						s.knocked_over = 0
-						s.was_knocked_over = false
-			var faceoff_pos = Vector2(1005.5, 509)
-			if team_has_penalty:
-				var home_pen_count: int = 0
-				var away_pen_count: int = 0
-				for s in skaters:
-					if s is Skater and s.is_in_penalty() and s.penalty_time > 0:
-						if s.home_team:
-							home_pen_count += 1
-						else:
-							away_pen_count += 1
-				# Only put faceoff in defensive zone if one team has a man-advantage
-				if home_pen_count != away_pen_count:
-					if home_pen_count > away_pen_count:
-						faceoff_pos = Vector2(590, 282)
-					else:
-						faceoff_pos = Vector2(1420, 720)
+					s.release_grab()
+					s.sprinting = false
+					s.checking = 0
+					s.knocked_over = 0
+					s.was_knocked_over = false
 
+			var faceoff_pos := Vector3(0.0, 0.0, 0.0)
+			if team_has_penalty:
+				var home_pen: int = 0
+				var away_pen: int = 0
+				for s in skaters:
+					if s is Skater and s.is_in_penalty() and s.penalty_time > 0.0:
+						if s.home_team:
+							home_pen += 1
+						else:
+							away_pen += 1
+				if home_pen != away_pen:
+					if home_pen > away_pen:
+						faceoff_pos = Vector3(-Globals.FACEOFF_ZONE_X, 0.0, -Globals.FACEOFF_ZONE_Z)
+					else:
+						faceoff_pos = Vector3(Globals.FACEOFF_ZONE_X, 0.0, Globals.FACEOFF_ZONE_Z)
+
+			# Hold puck slightly above the ice ready for the ref's physical drop!
 			for p in pucks:
-				p.home(faceoff_pos)
-				p.visible = true
-				p.freeze = true
-				if "colidable" in p:
+				if p is Puck:
+					p.home(faceoff_pos + Vector3(0.0, 0.95, 0.0))
+					p.visible = true
+					p.freeze = true
 					p.colidable = true
 
-			var referees = get_tree().get_nodes_in_group("referees")
-			for ref in referees:
-				if "anim_state" in ref:
-					ref.anim_state = "skate_to"
-					ref.target_pos = faceoff_pos
+			for ref in get_tree().get_nodes_in_group("referees"):
+				ref.anim_state = "skate_to"
+				ref.target_pos = faceoff_pos + Vector3(0.0, 0.0, -2.2)
 
-			var home_skaters = []
-			var away_skaters = []
+			var home_skaters: Array = []
+			var away_skaters: Array = []
 			for s in skaters:
-				if "anim_state" in s and s.anim_state == "face_off" and not s.ot_benched:
+				if s is Skater and s.anim_state == "face_off" and not s.ot_benched:
 					if s.home_team:
 						home_skaters.append(s)
 					else:
 						away_skaters.append(s)
 
-			var radius = 150.0
-
+			var radius: float = 4.5
 			for i in range(home_skaters.size()):
-				var s = home_skaters[i]
+				var s: Skater = home_skaters[i]
 				if i == 0:
-					s.initial_position = faceoff_pos + Vector2(-60, 0)
+					s.initial_position = faceoff_pos + Vector3(-1.55, 0.0, 0.0)
 				else:
-					var num_arc = max(1, home_skaters.size() - 1)
-					var angle = PI / 2.0 + PI * (float(i - 1) / max(1, num_arc - 1))
-					s.initial_position = faceoff_pos + Vector2(cos(angle) * radius, sin(angle) * radius)
-				s.puck = null
-				if "statbook" in s and s.statbook != null:
+					var num_arc: int = maxi(1, home_skaters.size() - 1)
+					var ang: float = PI * 0.5 + PI * (float(i - 1) / float(maxi(1, num_arc - 1)))
+					s.initial_position = faceoff_pos + Vector3(cos(ang) * radius, 0.0, sin(ang) * radius)
+				if s.statbook:
 					s.health = s.statbook.max_health
-				if "needs_reset" in s:
-					s.needs_reset = false
+				s.needs_reset = false
 
 			for i in range(away_skaters.size()):
-				var s = away_skaters[i]
+				var s: Skater = away_skaters[i]
 				if i == 0:
-					s.initial_position = faceoff_pos + Vector2(60, 0)
+					s.initial_position = faceoff_pos + Vector3(1.55, 0.0, 0.0)
 				else:
-					var num_arc = max(1, away_skaters.size() - 1)
-					var angle = -PI / 2.0 + PI * (float(i - 1) / max(1, num_arc - 1))
-					s.initial_position = faceoff_pos + Vector2(cos(angle) * radius, sin(angle) * radius)
-				s.puck = null
-				if "statbook" in s and s.statbook != null:
+					var num_arc: int = maxi(1, away_skaters.size() - 1)
+					var ang: float = -PI * 0.5 + PI * (float(i - 1) / float(maxi(1, num_arc - 1)))
+					s.initial_position = faceoff_pos + Vector3(cos(ang) * radius, 0.0, sin(ang) * radius)
+				if s.statbook:
 					s.health = s.statbook.max_health
-				if "needs_reset" in s:
-					s.needs_reset = false
+				s.needs_reset = false
+
+			if manager:
+				manager.show_banner("FACE-OFF! Swing your stick on the puck drop!", Color(0.95, 0.90, 0.3), 2.0)
 
 		Phase.POST_GOAL_SKATE:
 			phase_timer = 2.0
 			for s in skaters:
-				if "anim_state" in s:
-					if s.is_out_of_play():
-						continue
+				if s is Skater and not s.is_out_of_play():
 					s.anim_state = "skating_around"
-					if "celebrating" in s:
-						s.celebrating = (s.home_team == scoring_team_home)
-					if "charging" in s:
-						s.charging = false
-					if "sprinting" in s:
-						s.sprinting = false
-					if s.has_method("release_grab"):
-						s.release_grab()
+					s.celebrating = (s.home_team == scoring_team_home)
+					s.sprinting = false
+					s.release_grab()
 
 		Phase.POST_GOAL_LERP:
-			phase_timer = 1.5
+			phase_timer = 1.4
 			for s in skaters:
-				if "anim_state" in s:
-					if s.is_out_of_play():
-						continue
+				if s is Skater and not s.is_out_of_play():
 					s.anim_state = "lerping"
-					if "celebrating" in s:
-						s.celebrating = (s.home_team == scoring_team_home)
+					s.celebrating = (s.home_team == scoring_team_home)
 			for p in pucks:
 				p.visible = false
 				p.freeze = true
-				if "colidable" in p:
-					p.colidable = false
+				p.colidable = false
 
 		Phase.POST_PERIOD_SKATE_OUT:
-			phase_timer = 2.5
-			if manager and manager.has_method("cancel_delayed_penalty"):
+			phase_timer = 2.2
+			if manager:
 				manager.cancel_delayed_penalty()
 			for s in skaters:
-				if "anim_state" in s:
-					if s.is_out_of_play():
-						continue
+				if s is Skater and not s.is_out_of_play():
 					s.anim_state = "skating_out"
-			($"../../Boards/BoardsCollision").disabled = true
+			_set_boards_disabled(true)
 			for p in pucks:
 				p.visible = false
 				p.freeze = true
-				if "colidable" in p:
-					p.colidable = false
+				p.colidable = false
 
 		Phase.POST_PERIOD_WAIT:
-			phase_timer = 2.5
+			phase_timer = 2.0
 
 		Phase.PRE_PERIOD_SKATE:
-			phase_timer = 4.0
-			var circle = true
+			phase_timer = 3.5
+			var circle: bool = true
 			for s in skaters:
-				if "anim_state" in s:
-					if s is Skater and s.is_in_penalty() and s.penalty_time <= 0.0:
+				if s is Skater:
+					if s.is_in_penalty() and s.penalty_time <= 0.0:
 						s.finish_expired_penalty()
 					if s.is_out_of_play():
 						continue
@@ -450,10 +430,10 @@ func set_phase(new_phase: Phase) -> void:
 					circle = not circle
 
 		Phase.PRE_PERIOD_LERP:
-			phase_timer = 1.5
+			phase_timer = 1.4
 			for s in skaters:
-				if "anim_state" in s:
-					if s is Skater and s.is_in_penalty() and s.penalty_time <= 0.0:
+				if s is Skater:
+					if s.is_in_penalty() and s.penalty_time <= 0.0:
 						s.finish_expired_penalty()
 					if s.is_out_of_play():
 						continue
@@ -461,57 +441,53 @@ func set_phase(new_phase: Phase) -> void:
 					s.anim_state = "lerping"
 
 		Phase.PRE_PENALTY_SKATE:
-			phase_timer = 1.8
+			phase_timer = 1.6
 			for s in skaters:
-				if "anim_state" in s:
-					if s.is_out_of_play():
-						continue
+				if s is Skater and not s.is_out_of_play():
 					s.anim_state = "skating_around"
 			for p in pucks:
 				p.visible = false
 				p.freeze = true
-				if "colidable" in p:
-					p.colidable = false
+				p.colidable = false
 
 		Phase.PRE_PENALTY_LERP:
-			phase_timer = 1.2
+			phase_timer = 1.1
 			for s in skaters:
-				if "anim_state" in s:
-					if s.is_out_of_play():
-						continue
+				if s is Skater and not s.is_out_of_play():
 					s.anim_state = "lerping"
 			for p in pucks:
 				p.visible = false
 				p.freeze = true
-				if "colidable" in p:
-					p.colidable = false
+				p.colidable = false
 
 		Phase.FIGHT:
 			phase_timer = 0.0
 
 		Phase.INTERMISSION_MITES:
 			phase_timer = 0.5
-			if manager and manager.has_method("start_mites_intermission"):
+			if manager:
 				manager.start_mites_intermission()
 
 		Phase.SHOOTOUT_SETUP:
 			phase_timer = 1.6
-			($"../../Boards/BoardsCollision").disabled = false
-			if manager and manager.has_method("setup_shootout_turn"):
+			_set_boards_disabled(false)
+			if manager:
 				manager.setup_shootout_turn()
 
 		Phase.SHOOTOUT_ACTIVE:
 			phase_timer = 0.0
-			if manager and manager.has_method("begin_shootout_attempt"):
+			if manager:
 				manager.begin_shootout_attempt()
 
 		Phase.SHOOTOUT_RESULT:
 			phase_timer = 2.0
 
+
 func on_goal_scored(home_team_scored: bool = true) -> void:
 	if current_phase == Phase.PLAYING:
 		scoring_team_home = home_team_scored
 		set_phase(Phase.POST_GOAL_SKATE)
+
 
 func on_period_end() -> void:
 	if current_phase == Phase.PLAYING:

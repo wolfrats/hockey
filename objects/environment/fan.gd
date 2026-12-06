@@ -1,74 +1,73 @@
-class_name Fan extends Node2D
+class_name Fan
+extends Node3D
 
-var side: bool = false
-var home_team: bool
-var missing: bool
-var stand_timer: int = 0
-var sitstr: String = "Sit"
-var standstr: String = "Stand"
+@export var side: bool = false
+var missing: bool = false
+var stand_until: int = 0
+var base_y: float = 0.0
+var phase_offset: float = 0.0
+var body_mesh: MeshInstance3D = null
+var head_mesh: MeshInstance3D = null
 
-# Called when the node enters the scene tree for the first time.
+
 func _ready() -> void:
-	var popularity = StatBook.TEAMS[Globals.home_team_index].get("popularity", 0.8)
-	home_team = randf() < popularity
-	missing = randf() < (0.24 / popularity)
-	
-	if Globals.manager.is_practice:
-		home_team = true
-		missing = randf() < 0.93
-	
-	if missing:
-		$Person.visible = false
-		
-	Globals.manager.shot.connect(on_shot)
-	if side:
-		sitstr += "-Side"
-		standstr += "-Side"
-		$Chair.texture = preload("res://sprites/fan/Chair-Side.png")
-	
-	var gm = ["X", "F", "M"][randi_range(0, 2)]
-	sitstr += "-" + gm
-	standstr += "-" + gm
-	
-	$Person.texture = Globals.fan_textures[sitstr]
-	var home_team_kit = StatBook.TEAMS[Globals.home_team_index]
-	var away_team_kit = StatBook.TEAMS[Globals.away_team_index]
-	var material = $Person.material.duplicate()
-	$Person.material = material
-	material.set("shader_parameter/original_0", Globals.color_to_vec4(Globals.helmet_color))
-	material.set("shader_parameter/original_1", Globals.color_to_vec4(Globals.shirt_color))
-	material.set("shader_parameter/original_2", Globals.color_to_vec4(Globals.skate_color))
-	material.set("shader_parameter/original_3", Globals.color_to_vec4(Globals.skin_tone))
-	var st = Globals.generate_random_skin_tone()
-	material.set("shader_parameter/replace_3", Globals.color_to_vec4(st[0]))
-	material.set("shader_parameter/original_4", Globals.color_to_vec4(Globals.hair_color))
-	material.set("shader_parameter/replace_4", Globals.color_to_vec4(Globals.generate_random_hair_color()))
-	material.set("shader_parameter/original_5", Globals.color_to_vec4(Globals.eye_color))
-	material.set("shader_parameter/replace_5", Globals.color_to_vec4(Globals.generate_random_eye_color()))
-	material.set("shader_parameter/original_6", Globals.color_to_vec4(Globals.nose_color))
-	material.set("shader_parameter/replace_6", Globals.color_to_vec4(st[1]))
+	var pop: float = StatBook.TEAMS[Globals.home_team_index].get("popularity", 0.85)
+	if randf() > pop:
+		missing = true
+		visible = false
+		return
 
-	if home_team:
-		material.set("shader_parameter/replace_0", Globals.color_to_vec4(home_team_kit["head_color"]))
-		material.set("shader_parameter/replace_1", Globals.color_to_vec4(home_team_kit["body_color"]))
-		material.set("shader_parameter/replace_2", Globals.color_to_vec4(home_team_kit["foot_color"]))
+	base_y = position.y
+	phase_offset = randf() * TAU
+
+	var is_home_fan: bool = randf() < 0.72
+	var col: Color
+	if is_home_fan:
+		col = StatBook.TEAMS[Globals.home_team_index]["body_color"]
+	elif randf() < 0.5:
+		col = StatBook.TEAMS[Globals.away_team_index]["body_color"]
 	else:
-		material.set("shader_parameter/replace_0", Globals.color_to_vec4(away_team_kit["away_head_color"]))
-		material.set("shader_parameter/replace_1", Globals.color_to_vec4(away_team_kit["away_body_color"]))
-		material.set("shader_parameter/replace_2", Globals.color_to_vec4(away_team_kit["away_foot_color"]))
+		col = Color.from_hsv(randf(), randf_range(0.25, 0.6), randf_range(0.45, 0.85))
 
-func _physics_process(_delta: float) -> void:
-	if stand_timer > 0:
-		stand_timer -= 1
-		if stand_timer <= 0:
-			$Person.texture = Globals.fan_textures[sitstr]
+	var torso_mat := StandardMaterial3D.new()
+	torso_mat.albedo_color = col
+	torso_mat.roughness = 0.75
 
-func on_shot(shooting_team: bool, location: Vector2, velocity: Vector2):
-	if (global_position.distance_to(location) < 3 * velocity.length()) and shooting_team == home_team:
-		stand(120)
-	if (shooting_team != home_team and velocity.length() == 0):
-		stand(60)
+	body_mesh = MeshInstance3D.new()
+	var bm := CapsuleMesh.new()
+	bm.radius = 0.24
+	bm.height = 0.72
+	body_mesh.mesh = bm
+	body_mesh.position = Vector3(0.0, 0.38, 0.0)
+	body_mesh.material_override = torso_mat
+	add_child(body_mesh)
 
-func stand(timer: int = 180) -> void:
-	stand_timer = timer
-	$Person.texture = Globals.fan_textures[standstr]
+	var skin_arr: Array[Color] = Globals.random_skin_tone()
+	var head_mat := StandardMaterial3D.new()
+	head_mat.albedo_color = skin_arr[0]
+	head_mat.roughness = 0.7
+
+	head_mesh = MeshInstance3D.new()
+	var hm := SphereMesh.new()
+	hm.radius = 0.19
+	hm.height = 0.38
+	head_mesh.mesh = hm
+	head_mesh.position = Vector3(0.0, 0.90, 0.0)
+	head_mesh.material_override = head_mat
+	add_child(head_mesh)
+
+
+func stand(duration_ticks: int = 180) -> void:
+	if missing:
+		return
+	stand_until = maxi(stand_until, Globals.ticks + duration_ticks)
+
+
+func _process(_delta: float) -> void:
+	if missing:
+		return
+	if Globals.ticks < stand_until:
+		var hop: float = absf(sin(float(Globals.ticks) * 0.22 + phase_offset)) * 0.32
+		position.y = base_y + 0.25 + hop
+	else:
+		position.y = lerpf(position.y, base_y, 0.15)

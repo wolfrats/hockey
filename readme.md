@@ -9,24 +9,23 @@ This repo contains the code and assets for _Open Practice: A FOSS Hockey Game_, 
 local multiplayer ice hockey game. The game is made with Godot and compiled for the web automatically.
 It is playable in-browser [here](https://wolfrats.com/hockey). 
 
-# Controls
-The game supports both keyboard controls as well as joysticks. It supports 1-4 players locally.
+# Controls (3D Third-Person Manual Physics)
+The game runs in 3D third-person with full 3D Jolt physics. There is no magnetic puck possession, auto-passing, or auto-shooting — all stickhandling, passing, and shooting are done purely manually by positioning and swinging your 3D hockey stick into the puck.
 
-| Action | Keyboard | Joystick            |
-|--------|----------|---------------------|
-| Move   | WASD     | Left Stick          |
-| Shoot  | Spacebar | X                   |
-| Swap   | Q        | Y                   |
-| Check  | E        | B                   |
-| Pass   | F        | A                   |
-| Grab   | Hold M   | Hold Right Shoulder |
+| Action | Keyboard + Mouse | Gamepad |
+|--------|------------------|---------|
+| Skate | WASD | Left Stick |
+| Stick Angle & Reach (Handle / Pass / Shoot) | Mouse Position & Motion | Right Stick |
+| Open Blade Face (Loft / High Shots & Saucer Passes) | Hold Left Mouse Button or Spacebar | Hold Right Trigger (RT) or X |
+| Orbit Camera | Hold Right Mouse Button + Drag (Scroll to Zoom) | — |
+| Cycle Camera Mode (3rd-Person Follow / Puck Lock / Broadcast 3D) | C | Right Stick Click (R3) |
+| Sprint | Hold Shift | Hold Left Shoulder (LB) |
+| Body Check | E | B |
+| Grab / Tie-Up | Hold M | Hold Right Shoulder (RB) |
+| Swap Skater | Q | Y |
+| Call for Pass from AI Teammate | F | A |
 
-When the shoot button is pressed and held, an aiming+power indicator will pop up. The longer
-it charges, the more powerful the shot will be. The movement controls while charging a shot will instead
-change the direction of the shot, allowing you to aim. You may charge shots without possessing the puck, allowing
-for one-timers. Whether you automatically take control of the puck carrier is configurable, and pressing the pass button
-will have an AI teammate pass you the puck if you don't have it. If you do have the puck, the pass button sends the puck towards
-the teammate closest to the line you are currently aiming the puck.
+Move the mouse (or Right Stick) smoothly around your skater to cradle, dribble, and toe-drag the puck on your taped blade. Whip the mouse or Right Stick quickly through the puck to fire manual passes, wrist shots, slapshots, and one-timers. Hold Left Mouse Button (or Space / RT) to open your blade's loft angle and lift the puck off the ice for saucer passes and top-shelf snipes.
 
 You may slam into another skater to attempt to knock the puck free. You may also cross-check them. Both actions
 deal some damage to the other player's stamina. A player will collapse on the ice if their stamina is depleted.
@@ -105,7 +104,5 @@ AI was used somewhat heavily for the game's code, mostly for trivial features an
 graphical or audio assets. At the time of writing, the split of human-to-ai code was about 60%-40%.
 
 # TODO:
-- Remove all placeholder assets
 - Improve UI and cutscenes
-- Add more teams
 - Improve readme

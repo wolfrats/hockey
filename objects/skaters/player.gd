@@ -1,18 +1,83 @@
 extends Ghost
-@export var device_id: int = 0
-var skater
-var puck: Puck
-var power: float = 0
-var charge: float = 0.03
-var shot_dir: Vector2
-var player_index: int = -1
 
-var prev_button_state = {}
-var cur_button_state = {}
+@export var device_id: int = -2
+var skater = null
+var puck: Puck = null
+var player_index: int = -1
+var player_color: Color = Color.RED
+
+var prev_button_state: Dictionary = {}
+var cur_button_state: Dictionary = {}
+
+# Current manual stick aim state
+var stick_world_angle: float = 0.0
+var stick_reach: float = Stick3D.DEFAULT_REACH
+var stick_loft: float = 0.0
+var _stick_initialized: bool = false
+
+# 3D on-ice player ring & stamina bar
+var ring_mesh: MeshInstance3D = null
+var ring_mat: StandardMaterial3D = null
+var stamina_bar_bg: MeshInstance3D = null
+var stamina_bar_fill: MeshInstance3D = null
+var stamina_fill_mat: StandardMaterial3D = null
+
 
 func _ready() -> void:
-	if has_node("CircleFill") and $CircleFill.material:
-		$CircleFill.material = $CircleFill.material.duplicate()
+	_build_indicator_3d()
+
+
+func _build_indicator_3d() -> void:
+	ring_mesh = MeshInstance3D.new()
+	ring_mesh.name = "IndicatorRing"
+	ring_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var tor := TorusMesh.new()
+	tor.inner_radius = 0.52
+	tor.outer_radius = 0.64
+	tor.rings = 24
+	tor.ring_segments = 8
+	ring_mesh.mesh = tor
+	ring_mesh.position = Vector3(0.0, 0.02, 0.0)
+	ring_mat = StandardMaterial3D.new()
+	ring_mat.albedo_color = Color(player_color.r, player_color.g, player_color.b, 0.85)
+	ring_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	ring_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	ring_mesh.material_override = ring_mat
+	add_child(ring_mesh)
+
+	# Small stamina bar floating subtly behind/below skater
+	stamina_bar_bg = MeshInstance3D.new()
+	stamina_bar_bg.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var bg_m := BoxMesh.new()
+	bg_m.size = Vector3(0.9, 0.012, 0.10)
+	stamina_bar_bg.mesh = bg_m
+	stamina_bar_bg.position = Vector3(0.0, 0.022, 0.82)
+	var bg_mat := StandardMaterial3D.new()
+	bg_mat.albedo_color = Color(0.05, 0.05, 0.08, 0.65)
+	bg_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	bg_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	stamina_bar_bg.material_override = bg_mat
+	add_child(stamina_bar_bg)
+
+	stamina_bar_fill = MeshInstance3D.new()
+	stamina_bar_fill.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var fl_m := BoxMesh.new()
+	fl_m.size = Vector3(0.86, 0.015, 0.07)
+	stamina_bar_fill.mesh = fl_m
+	stamina_bar_fill.position = Vector3(0.0, 0.025, 0.82)
+	stamina_fill_mat = StandardMaterial3D.new()
+	stamina_fill_mat.albedo_color = Color(0.25, 0.95, 0.35, 0.9)
+	stamina_fill_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	stamina_fill_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	stamina_bar_fill.material_override = stamina_fill_mat
+	add_child(stamina_bar_fill)
+
+
+func set_color(c: Color) -> void:
+	player_color = c
+	if ring_mat:
+		ring_mat.albedo_color = Color(c.r, c.g, c.b, 0.85)
+
 
 func _update_buttons() -> void:
 	if device_id == -1 or device_id == Globals.DEVICE_KEYBOARD_1:
@@ -38,13 +103,6 @@ func _update_buttons() -> void:
 				prev_button_state[action] = cur_button_state[action]
 			cur_button_state[action] = Globals.is_joy_binding_pressed(device_id, jmap.get(action, {}))
 
-func set_color(c: Color) -> void:
-	if has_node("Pointer"):
-		$Pointer.modulate = c
-	if has_node("CircleFill"):
-		$CircleFill.modulate = c
-	if has_node("Angle"):
-		$Angle.default_color = c
 
 func is_action_just_pressed_custom(action: String) -> bool:
 	if device_id == Globals.DEVICE_KEYBOARD_1 and Input.is_action_just_pressed(action):
@@ -53,12 +111,14 @@ func is_action_just_pressed_custom(action: String) -> bool:
 		return cur_button_state[action] and not prev_button_state[action]
 	return false
 
+
 func is_action_pressed_custom(action: String) -> bool:
 	if device_id == Globals.DEVICE_KEYBOARD_1 and Input.is_action_pressed(action):
 		return true
 	if (device_id >= 0 or device_id == Globals.DEVICE_KEYBOARD_2) and cur_button_state.has(action):
 		return cur_button_state[action]
 	return false
+
 
 func is_action_just_released_custom(action: String) -> bool:
 	if device_id == Globals.DEVICE_KEYBOARD_1 and Input.is_action_just_released(action):
@@ -67,8 +127,9 @@ func is_action_just_released_custom(action: String) -> bool:
 		return not cur_button_state[action] and prev_button_state[action]
 	return false
 
+
 func get_axis_custom(axis_name: String) -> float:
-	var val = 0.0
+	var val: float = 0.0
 	if device_id == Globals.DEVICE_KEYBOARD_1:
 		if axis_name == "skate_x":
 			val = Input.get_axis("skate_left", "skate_right")
@@ -84,13 +145,13 @@ func get_axis_custom(axis_name: String) -> float:
 		var pos_down: float = 1.0 if (pos_code > 0 and Input.is_physical_key_pressed(pos_code as Key)) else 0.0
 		val = pos_down - neg_down
 	elif device_id >= 0:
-		var joy_val = 0.0
+		var joy_val: float = 0.0
 		if axis_name == "skate_x":
 			joy_val = Input.get_joy_axis(device_id, JOY_AXIS_LEFT_X)
 		elif axis_name == "skate_y":
 			joy_val = Input.get_joy_axis(device_id, JOY_AXIS_LEFT_Y)
 
-		if abs(joy_val) > 0.2:
+		if absf(joy_val) > 0.18:
 			val = joy_val
 		else:
 			var neg_btn: int = JOY_BUTTON_DPAD_LEFT if axis_name == "skate_x" else JOY_BUTTON_DPAD_UP
@@ -100,10 +161,105 @@ func get_axis_custom(axis_name: String) -> float:
 			val = pos_down - neg_down
 	return val
 
+
+func _get_camera_basis_xz() -> Dictionary:
+	var cam: Camera3D = get_viewport().get_camera_3d()
+	if cam == null:
+		return {"fwd": Vector3.RIGHT, "right": Vector3(0.0, 0.0, 1.0)}
+	var fwd: Vector3 = -cam.global_transform.basis.z
+	fwd.y = 0.0
+	if fwd.length_squared() < 0.0001:
+		fwd = Vector3.RIGHT
+	else:
+		fwd = fwd.normalized()
+	var right: Vector3 = cam.global_transform.basis.x
+	right.y = 0.0
+	if right.length_squared() < 0.0001:
+		right = Vector3(-fwd.z, 0.0, fwd.x)
+	else:
+		right = right.normalized()
+	return {"fwd": fwd, "right": right}
+
+
+func _update_stick_aim_from_input(cur_skater: Skater, cam_axes: Dictionary) -> void:
+	if not _stick_initialized:
+		stick_world_angle = 0.0 if cur_skater.home_team else PI
+		stick_reach = Stick3D.DEFAULT_REACH
+		_stick_initialized = true
+
+	var cam_fwd: Vector3 = cam_axes["fwd"]
+	var cam_right: Vector3 = cam_axes["right"]
+
+	if device_id == Globals.DEVICE_KEYBOARD_1:
+		# Mouse raycast onto the 3D ice plane (y = 0.08) directly sets stick angle & reach!
+		# Freeze stick angle update while RMB-orbiting the camera so looking around doesn't flail the stick.
+		if not Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT):
+			var cam: Camera3D = get_viewport().get_camera_3d()
+			if cam != null:
+				var mouse_pos: Vector2 = get_viewport().get_mouse_position()
+				var ray_origin: Vector3 = cam.project_ray_origin(mouse_pos)
+				var ray_dir: Vector3 = cam.project_ray_normal(mouse_pos)
+				if absf(ray_dir.y) > 0.001:
+					var t: float = (0.08 - ray_origin.y) / ray_dir.y
+					if t > 0.1 and t < 160.0:
+						var aim_pt: Vector3 = ray_origin + ray_dir * t
+						var to_aim := Vector3(aim_pt.x - cur_skater.global_position.x, 0.0, aim_pt.z - cur_skater.global_position.z)
+						var dist: float = to_aim.length()
+						if dist > 0.20:
+							stick_world_angle = atan2(to_aim.z, to_aim.x)
+							# Map mouse distance from skater smoothly into stick reach
+							stick_reach = clampf(dist * 0.42 + 0.55, Stick3D.MIN_REACH, Stick3D.MAX_REACH)
+
+		# Left Mouse Button or Space/shoot key opens the blade face for lofted shots & saucer passes
+		var want_loft: bool = Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) or is_action_pressed_custom("shoot")
+		stick_loft = 1.0 if want_loft else 0.0
+
+	elif device_id >= 0:
+		# Gamepad Right Stick directly controls 3D stick angle & extension!
+		var rx: float = Input.get_joy_axis(device_id, JOY_AXIS_RIGHT_X)
+		var ry: float = Input.get_joy_axis(device_id, JOY_AXIS_RIGHT_Y)
+		var r_vec2 := Vector2(rx, ry)
+		var r_len: float = r_vec2.length()
+		if r_len > 0.14:
+			var world_stick: Vector3 = cam_right * rx + cam_fwd * (-ry)
+			if world_stick.length_squared() > 0.001:
+				stick_world_angle = atan2(world_stick.z, world_stick.x)
+				stick_reach = lerpf(Stick3D.MIN_REACH, Stick3D.MAX_REACH, clampf((r_len - 0.14) / 0.86, 0.0, 1.0))
+		else:
+			stick_reach = lerpf(stick_reach, Stick3D.DEFAULT_REACH, 0.15)
+
+		# Analog Right Trigger or shoot button opens the blade face for lifted shots / saucer passes
+		var rt: float = clampf(Input.get_joy_axis(device_id, JOY_AXIS_TRIGGER_RIGHT), 0.0, 1.0)
+		var loft_btn: float = 1.0 if is_action_pressed_custom("shoot") else 0.0
+		stick_loft = maxf(rt, loft_btn)
+
+	elif device_id == Globals.DEVICE_KEYBOARD_2:
+		# Keyboard 2 fallback: stick aims in skating direction, shoot/pass keys sweep stick!
+		var f: Vector3 = cur_skater.facing_dir
+		if f.length_squared() > 0.01:
+			var base_ang: float = atan2(f.z, f.x)
+			if is_action_pressed_custom("shoot"):
+				stick_world_angle = wrapf(base_ang - 0.85, -PI, PI)
+				stick_reach = Stick3D.MAX_REACH
+				stick_loft = 0.85
+			else:
+				stick_world_angle = wrapf(base_ang + 0.35, -PI, PI)
+				stick_reach = Stick3D.DEFAULT_REACH
+				stick_loft = 0.0
+
+	cur_skater.set_stick_control(stick_world_angle, stick_reach, stick_loft)
+
+
+func handle_faceoff_stick(_delta: float, cur_skater: Skater, _puck_node: Puck) -> void:
+	self.skater = cur_skater
+	var cam_axes: Dictionary = _get_camera_basis_xz()
+	_update_stick_aim_from_input(cur_skater, cam_axes)
+
+
 func _physics_process(_delta: float) -> void:
 	_update_buttons()
-	var hide_indicator = false
-	var allow_swap = true
+	var hide_indicator: bool = false
+	var allow_swap: bool = true
 	if Globals.manager and Globals.manager.anim_manager:
 		var phase = Globals.manager.anim_manager.current_phase
 		if phase == AnimationManager.Phase.POST_PERIOD_SKATE_OUT \
@@ -120,40 +276,43 @@ func _physics_process(_delta: float) -> void:
 				or phase == AnimationManager.Phase.SHOOTOUT_ACTIVE \
 				or phase == AnimationManager.Phase.SHOOTOUT_RESULT:
 			allow_swap = false
-	if hide_indicator:
+
+	if hide_indicator or skater == null or not is_instance_valid(skater):
 		visible = false
 	else:
-		visible = (skater != null)
-	if not skater:
+		visible = true
+		global_position = Vector3(skater.global_position.x, 0.0, skater.global_position.z)
+		if stamina_bar_fill != null and "health" in skater and "statbook" in skater and skater.statbook and skater.statbook.max_health > 0.0:
+			var ratio: float = clampf(skater.health / skater.statbook.max_health, 0.0, 1.0)
+			stamina_bar_fill.scale.x = maxf(0.01, ratio)
+			if stamina_fill_mat:
+				stamina_fill_mat.albedo_color = Color(0.95, 0.25, 0.2).lerp(Color(0.25, 0.95, 0.35), ratio)
+
+	if skater == null or not is_instance_valid(skater):
 		return
-	global_position = skater.global_position#global_position.lerp(skater.global_position, 0.1)
-	if has_node("CircleFill") and $CircleFill.material is ShaderMaterial:
-		var health_ratio = 1.0
-		if "health" in skater and "statbook" in skater and skater.statbook and skater.statbook.max_health > 0:
-			health_ratio = clamp(skater.health / skater.statbook.max_health, 0.0, 1.0)
-		$CircleFill.material.set_shader_parameter("health", health_ratio)
-	_update_pointer()
+
 	if allow_swap and is_action_just_pressed_custom("swap"):
-		var team_node = "Team1" if skater.home_team else "Team2"
-		var siblings = Globals.manager.get_node(team_node).get_children()
-		if Globals.allow_goalie_control:
-			var manager = Globals.manager
-			if manager:
-				for child in manager.get_children():
-					if child is Goalie and child.home_team == skater.home_team and not child.pulled:
-						if not siblings.has(child):
-							siblings.append(child)
+		var team_node: String = "Team1" if skater.home_team else "Team2"
+		var tnode := Globals.manager.get_node_or_null(team_node)
+		if tnode == null:
+			return
+		var siblings: Array = tnode.get_children()
+		if Globals.allow_goalie_control and Globals.manager:
+			for child in Globals.manager.get_children():
+				if child is Goalie and child.home_team == skater.home_team and not child.pulled:
+					if not siblings.has(child):
+						siblings.append(child)
 
-		var num_siblings = siblings.size()
-		var current_idx = siblings.find(skater)
-
+		var num_siblings: int = siblings.size()
+		var current_idx: int = siblings.find(skater)
 		for i in range(1, num_siblings):
-			var idx = (current_idx + i) % num_siblings
+			var idx: int = (current_idx + i) % num_siblings
 			var newskater = siblings[idx]
 			if newskater is Skater and newskater.is_out_of_play():
 				continue
 			if ("ghost" in newskater) and newskater.ghost == null:
-				skater.release_grab()
+				if skater.has_method("release_grab"):
+					skater.release_grab()
 				if "sprinting" in skater:
 					skater.sprinting = false
 				skater.ghost = null
@@ -161,47 +320,21 @@ func _physics_process(_delta: float) -> void:
 				skater = newskater
 				return
 
-func get_best_pass_target(cur_skater, input_dir: Vector2) -> Node2D:
-	var nodes = get_tree().get_nodes_in_group("skaters")
-	var best_teammate = null
-	var min_angle: float = INF
-
-	if input_dir.length_squared() < 0.01:
-		input_dir = cur_skater.facing_dir
-	input_dir = input_dir.normalized()
-
-	for node in nodes:
-		if node is Skater and node.home_team == cur_skater.home_team and node != cur_skater and not node.is_out_of_play():
-			var to_node = (node.global_position - cur_skater.global_position).normalized()
-			var angle = abs(input_dir.angle_to(to_node))
-			if angle < min_angle:
-				min_angle = angle
-				best_teammate = node
-	return best_teammate
-
-func get_pass_direction(shooter: Skater, teammate: Skater) -> Vector2:
-	const PASS_POWER = 0.5
-	var target_offset = Vector2(6, 30)
-	var to_target = teammate.global_position + target_offset - shooter.global_position
-	var target_velocity = teammate.linear_velocity
-	var speed = 200.0 * (shooter.statbook.snap_power + (1.0 - shooter.statbook.snap_power) * PASS_POWER) * shooter.statbook.shot_power
-
-	# Solve for the time when a puck traveling at `speed` can meet the moving teammate.
-	var a = target_velocity.length_squared() - speed * speed
-	var b = 2.0 * to_target.dot(target_velocity)
-	var c = to_target.length_squared()
-	var intercept_time = to_target.length() / max(speed, 1.0)
-	var predicted_target = to_target + (target_velocity * intercept_time / 20.0)
-	return predicted_target.normalized()
 
 func handle(_delta: float, cur_skater) -> void:
 	self.skater = cur_skater
 	if cur_skater is Skater and (cur_skater.anim_state == "fighting" or cur_skater.anim_state == "fight_spectate"):
-		$Angle.visible = false
-		power = 0
 		return
-	var dx = get_axis_custom("skate_x")
-	var dy = get_axis_custom("skate_y")
+
+	var cam_axes: Dictionary = _get_camera_basis_xz()
+	var cam_fwd: Vector3 = cam_axes["fwd"]
+	var cam_right: Vector3 = cam_axes["right"]
+
+	var move_x: float = get_axis_custom("skate_x")
+	var move_y: float = get_axis_custom("skate_y")
+	var world_move: Vector3 = cam_right * move_x + cam_fwd * (-move_y)
+	if world_move.length_squared() > 1.0:
+		world_move = world_move.normalized()
 
 	if is_action_just_pressed_custom("check"):
 		cur_skater.do_check()
@@ -215,79 +348,28 @@ func handle(_delta: float, cur_skater) -> void:
 	if "sprinting" in cur_skater:
 		cur_skater.sprinting = is_action_pressed_custom("sprint")
 
-	if is_action_just_pressed_custom("pass") and cur_skater.puck:
-		var input_dir = Vector2(dx, dy)
-		var teammate = get_best_pass_target(cur_skater, input_dir)
-		if teammate:
-			cur_skater.passPuck(get_pass_direction(cur_skater, teammate), 0.5)
+	# Call for pass from AI teammate (they physically swing their stick to pass to you!)
+	if cur_skater is Skater and is_action_just_pressed_custom("pass"):
+		var closest_puck: Puck = Globals.get_closest_node(cur_skater.global_position, "pucks") as Puck
+		if closest_puck != null:
+			var best_mate: Skater = null
+			var best_d: float = 3.2
+			for node in get_tree().get_nodes_in_group("skaters"):
+				if node is Skater and node != cur_skater and node.home_team == cur_skater.home_team and node.ghost == null and not node.is_out_of_play():
+					var d: float = node.global_position.distance_to(closest_puck.global_position)
+					if d < best_d:
+						best_d = d
+						best_mate = node
+			if best_mate != null:
+				best_mate.request_pass_to(cur_skater)
 
+	# Skating impulse in 3D camera-relative XZ plane
+	cur_skater.impulse(world_move.x, world_move.z)
 
-	if is_action_just_released_custom("pass") and not cur_skater.puck:
-		var nodes = get_tree().get_nodes_in_group("skaters")
-		for node in nodes:
-			var is_teammate = node is Skater and node.home_team == cur_skater.home_team
-			if is_teammate and node.puck and node.ghost == null:
-				var dir = ((cur_skater.global_position + Vector2(6, 30)) - node.global_position).normalized()
-				node.shoot(dir, 0.5, 0)
-				break
-	if is_action_just_pressed_custom("shoot"):
-		shot_dir = Vector2(dx, dy)
-	if not is_action_pressed_custom("shoot"):
-		#if ((dx != 0) or (dy != 0)): cur_skater.counter += 1
-		cur_skater.impulse(dx, dy)
-		charge = 0.03
-		#power = 0
-		$Angle.visible = false
-		cur_skater.charging = false
-	else:
-		if dx != 0 or dy != 0:
-			shot_dir = shot_dir.lerp(Vector2(dx, dy), 0.1)
-		$Angle.visible = true
-		power += charge
-		if power > 1:
-			power = 1
-			#charge = -charge
-		elif power < 0:
-			power = 0
-			charge = -charge
-		if power < 0.33:
-			$Angle.default_color = Color(0.2, 0.8, 0.2, 1.0)
-		elif power < 0.66:
-			$Angle.default_color = Color(0.8, 0.8, 0.2, 1.0)
-		else:
-			$Angle.default_color = Color(0.8, 0.2, 0.2, 1.0)
-		cur_skater.charging = true
-		$Angle.set_point_position(1, shot_dir.normalized() * (power * 64 + 16))
-	if is_action_just_released_custom("shoot"):
-		if cur_skater.puck:
-			cur_skater.shoot(shot_dir, power)
-		power = 0
-
-
-
-func _update_pointer() -> void:
-	if not has_node("Pointer"):
-		return
-	var pointer = $Pointer
-	var viewport = get_viewport()
-	var canvas_transform = viewport.get_canvas_transform()
-	var screen_pos = canvas_transform * global_position
-	var viewport_rect = viewport.get_visible_rect()
-
-	var margin = 40.0
-	var bounds = viewport_rect.grow(-margin)
-
-	if bounds.has_point(screen_pos):
-		pointer.visible = false
-	else:
-		pointer.visible = true
-
-		var clamped_pos = screen_pos
-		clamped_pos.x = clamp(screen_pos.x, bounds.position.x, bounds.end.x)
-		clamped_pos.y = clamp(screen_pos.y, bounds.position.y, bounds.end.y)
-
-		pointer.global_position = canvas_transform.affine_inverse() * clamped_pos
-
-		var point_dir = (screen_pos - clamped_pos).normalized()
-		if point_dir.length_squared() > 0:
-			pointer.global_rotation = point_dir.angle() + PI/2
+	# Purely manual 3D stick angle/reach/loft control!
+	if cur_skater is Skater:
+		_update_stick_aim_from_input(cur_skater, cam_axes)
+		# If skating slowly, gently face toward stick aim so body posture follows stickhandling
+		if world_move.length_squared() < 0.04:
+			var aim_dir := Vector3(cos(stick_world_angle), 0.0, sin(stick_world_angle))
+			cur_skater.facing_dir = cur_skater.facing_dir.lerp(aim_dir, 0.14).normalized()

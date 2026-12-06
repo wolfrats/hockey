@@ -1,279 +1,255 @@
 class_name Referee
-extends RigidBody2D
+extends RigidBody3D
 
-var initial_position: Vector2
+var initial_position: Vector3 = Vector3(0.0, 0.0, -3.5)
 var needs_reset: bool = false
-var skate_dir: Vector2 = Vector2.ONE
-var last_move: Vector2 = Vector2.ONE
-var counter = 0
+var last_move: Vector3 = Vector3.RIGHT
 var anim_state: String = ""
-var target_pos: Vector2 = Vector2.ZERO
+var target_pos: Vector3 = Vector3.ZERO
 var health: float = 100.0
 var knocked_over: int = 0
-var damage_tween: Tween
 var delayed_penalty_active: bool = false
-var delayed_signal_label: Label = null
 var fight_anim_override: String = ""
 var fight_frame_override: int = -1
 var fight_flip_override: int = 0
 
-# Cone of sight parameters
-var cone_angle: float = PI / 3.0 # 60 degrees
-var cone_radius: float = 300.0
+var cone_angle: float = PI / 3.0
+var cone_radius: float = 9.5
 
-@onready var sprite = $Sprite
-@onready var sight_polygon = $SightCone
+var visual: SkaterVisual3D = null
+var visual_yaw: float = 0.0
+var sight_cone_mesh: MeshInstance3D = null
+var sight_cone_mat: StandardMaterial3D = null
+var delayed_label_3d: Label3D = null
+var damage_flash_timer: float = 0.0
+var damage_flash_color: Color = Color.WHITE
+var shake_timer: float = 0.0
+
+
+func _ready() -> void:
+	add_to_group("referees")
+	initial_position = Vector3(global_position.x, 0.0, global_position.z)
+	target_pos = initial_position
+	global_position = initial_position
+
+	collision_layer = 4
+	collision_mask = 13 # Ice/Boards(1) | Skaters(4) | Goalies(8) — doesn't accidentally block pucks!
+	mass = 110.0
+	gravity_scale = 0.0
+	axis_lock_linear_y = true
+	axis_lock_angular_x = true
+	axis_lock_angular_y = true
+	axis_lock_angular_z = true
+	linear_damp_mode = RigidBody3D.DAMP_MODE_REPLACE
+	linear_damp = 2.0
+
+	if get_node_or_null("CollisionShape3D") == null:
+		var col := CollisionShape3D.new()
+		col.name = "CollisionShape3D"
+		var cap := CapsuleShape3D.new()
+		cap.radius = 0.42
+		cap.height = 1.75
+		col.shape = cap
+		col.position = Vector3(0.0, 0.875, 0.0)
+		add_child(col)
+
+	visual = SkaterVisual3D.new()
+	visual.name = "Visual3D"
+	add_child(visual)
+	visual.build({}, null, true)
+
+	_build_sight_cone_3d()
+
+	delayed_label_3d = Label3D.new()
+	delayed_label_3d.text = "! PENALTY !"
+	delayed_label_3d.position = Vector3(0.0, 2.35, 0.0)
+	delayed_label_3d.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	delayed_label_3d.font_size = 44
+	delayed_label_3d.modulate = Color(1.0, 0.85, 0.1)
+	delayed_label_3d.outline_size = 10
+	delayed_label_3d.visible = false
+	add_child(delayed_label_3d)
+
+
+func _build_sight_cone_3d() -> void:
+	sight_cone_mesh = MeshInstance3D.new()
+	sight_cone_mesh.name = "SightCone3D"
+	sight_cone_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var imm := ImmediateMesh.new()
+	var segs: int = 12
+	imm.surface_begin(Mesh.PRIMITIVE_TRIANGLES)
+	for i in range(segs):
+		var a0: float = -cone_angle * 0.5 + cone_angle * (float(i) / float(segs))
+		var a1: float = -cone_angle * 0.5 + cone_angle * (float(i + 1) / float(segs))
+		# Forward is +Z in local visual frame
+		imm.surface_add_vertex(Vector3(0.0, 0.025, 0.0))
+		imm.surface_add_vertex(Vector3(sin(a0) * cone_radius, 0.025, cos(a0) * cone_radius))
+		imm.surface_add_vertex(Vector3(sin(a1) * cone_radius, 0.025, cos(a1) * cone_radius))
+	imm.surface_end()
+	sight_cone_mesh.mesh = imm
+
+	sight_cone_mat = StandardMaterial3D.new()
+	sight_cone_mat.albedo_color = Color(1.0, 1.0, 0.15, 0.16)
+	sight_cone_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	sight_cone_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	sight_cone_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	sight_cone_mesh.material_override = sight_cone_mat
+	add_child(sight_cone_mesh)
+
 
 func get_skater_display() -> String:
 	return "THE REFEREE"
 
+
 func get_jersey_color() -> Color:
 	return Color(0.85, 0.85, 0.88)
 
-func get_sprite_scale() -> Vector2:
-	return $Sprite.scale
 
 func set_delayed_penalty_signal(active: bool) -> void:
 	delayed_penalty_active = active
-	if delayed_signal_label:
-		delayed_signal_label.visible = active
-	if sight_polygon:
-		sight_polygon.color = Color(1.0, 0.35, 0.0, 0.35) if active else Color(1.0, 1.0, 0.0, 0.2)
+	if delayed_label_3d:
+		delayed_label_3d.visible = active
+	if sight_cone_mat:
+		sight_cone_mat.albedo_color = Color(1.0, 0.35, 0.0, 0.30) if active else Color(1.0, 1.0, 0.15, 0.16)
+
 
 func set_shootout_hidden(hidden: bool) -> void:
 	visible = not hidden
-	if has_node("CollisionShape2D"):
-		$CollisionShape2D.set_deferred("disabled", hidden)
+	var col := get_node_or_null("CollisionShape3D") as CollisionShape3D
+	if col:
+		col.set_deferred("disabled", hidden)
 	set_deferred("freeze", hidden)
 
-func take_damage(damage: float, color: Color = Color(1, 0, 0)) -> void:
+
+func take_damage(damage: float, color: Color = Color(1.0, 0.25, 0.25)) -> void:
 	if knocked_over > Globals.ticks:
 		return
 	health -= damage
-	if damage_tween and damage_tween.is_valid():
-		damage_tween.kill()
-	$Sprite.modulate = color
-	damage_tween = create_tween()
-	damage_tween.tween_property($Sprite, "modulate", Color.WHITE, 0.3)
-	if health <= 0:
+	damage_flash_color = color
+	damage_flash_timer = 0.28
+	if health <= 0.0:
 		knocked_over = Globals.ticks + 120
 
-func _ready() -> void:
-	initial_position = global_position
-	target_pos = initial_position
-	add_to_group("referees")
-	mass = 100
-	# The referee uses the same textures, just black/white
-	delayed_signal_label = Label.new()
-	delayed_signal_label.text = "! PENALTY !"
-	delayed_signal_label.position = Vector2(-52, -76)
-	delayed_signal_label.visible = false
-	delayed_signal_label.label_settings = LabelSettings.new()
-	delayed_signal_label.label_settings.font_size = 20
-	delayed_signal_label.label_settings.font_color = Color(1.0, 0.85, 0.1)
-	delayed_signal_label.label_settings.outline_size = 5
-	delayed_signal_label.label_settings.outline_color = Color.BLACK
-	add_child(delayed_signal_label)
-	_update_cone_visuals()
 
 func home() -> void:
 	needs_reset = true
 
+
 func shake() -> void:
 	if knocked_over > Globals.ticks:
 		return
-	var shake_tween = create_tween()
-	for _i in range(6):
-		shake_tween.tween_property($Sprite, "position", Vector2(randf_range(-3, 3), randf_range(-3, 3)), 0.05)
-	shake_tween.tween_property($Sprite, "position", Vector2.ZERO, 0.05)
+	shake_timer = 0.45
+
+
+func impulse(dx: float, dz: float) -> void:
+	last_move = Vector3(dx, 0.0, dz)
+	apply_central_force(last_move * mass * 18.0)
+
+
+func is_in_cone(point: Vector3) -> bool:
+	if knocked_over > Globals.ticks:
+		return false
+	var diff := Vector3(point.x - global_position.x, 0.0, point.z - global_position.z)
+	if diff.length() > cone_radius:
+		return false
+	var fwd := Vector3(sin(visual_yaw), 0.0, cos(visual_yaw))
+	var d_n: Vector3 = diff.normalized() if diff.length_squared() > 0.001 else fwd
+	return acos(clampf(fwd.dot(d_n), -1.0, 1.0)) <= cone_angle * 0.5
+
 
 func _physics_process(delta: float) -> void:
+	if Globals.manager != null and Globals.manager.is_replay:
+		return
+
 	if anim_state == "fighting":
-		linear_damp = 0.0
-		if sight_polygon:
-			sight_polygon.visible = false
-		if delayed_signal_label:
-			delayed_signal_label.visible = false
-		if fight_anim_override != "":
-			var f_anim: String = fight_anim_override
-			var f_frame: int = 0
-			if fight_frame_override >= 0:
-				f_frame = fight_frame_override
-			elif f_anim == "Celly 1":
-				f_frame = (int(Globals.ticks / 10.0) % 6)
+		linear_damp = 0.2
+		if sight_cone_mesh:
+			sight_cone_mesh.visible = false
+		if delayed_label_3d:
+			delayed_label_3d.visible = false
+		if visual:
 			if fight_flip_override != 0:
-				sprite.flip_h = (fight_flip_override > 0)
-			z_index = 2 if f_anim != "Die 1" else -1
-			if Globals.referee_textures.has(f_anim):
-				sprite.texture = Globals.referee_textures[f_anim]
-			sprite.region_rect = Rect2(f_frame * 192, 0, 192, 192)
-			sprite.region_enabled = true
+				visual_yaw = PI * 0.5 if fight_flip_override > 0 else -PI * 0.5
+			visual.rotation.y = visual_yaw
+			visual.animate(delta, Vector2(linear_velocity.x, linear_velocity.z).length(), "fighting", 0.0, false, false, false, fight_anim_override)
 		return
 
 	if knocked_over <= Globals.ticks and health < 100.0:
-		health += delta * 5.0
-		if health > 100.0:
-			health = 100.0
+		health = minf(100.0, health + delta * 5.0)
 
 	if knocked_over > Globals.ticks:
-		z_index = -1
-		linear_damp = 3.0
-		sprite.texture = Globals.referee_textures["Die 1"]
-		sprite.region_rect = Rect2(0, 0, 192, 192)
-		sprite.region_enabled = true
-		_update_cone_visuals()
+		linear_damp = 4.0
+		if sight_cone_mesh:
+			sight_cone_mesh.visible = false
+		if visual:
+			visual.animate(delta, 0.0, "", 0.0, true)
 		return
 
-	z_index = 0
+	linear_damp = 2.0
+	if sight_cone_mesh:
+		sight_cone_mesh.visible = true
 
 	if anim_state == "skating_around":
 		if randf() < 0.05:
-			impulse(randf_range(-1, 1), randf_range(-1, 1))
-		var diff = initial_position - global_position
-		if diff.length() > 500:
-			impulse(diff.normalized().x, diff.normalized().y)
+			impulse(randf_range(-1.0, 1.0), randf_range(-1.0, 1.0))
 	elif anim_state == "skate_to":
-		var diff = target_pos - global_position
-		if diff.length() > 10:
-			if randf() < 0.2:
-				impulse(diff.normalized().x, diff.normalized().y)
+		var diff: Vector3 = target_pos - global_position
+		diff.y = 0.0
+		if diff.length() > 1.8:
+			var dn: Vector3 = diff.normalized()
+			impulse(dn.x * 0.9, dn.z * 0.9)
 	else:
-		# Randomly skate around the rink
-		var diff = target_pos - global_position
-		if diff.length() < 100 or randf() < 0.01:
-			# Rink dimensions roughly 300 to 1700 X, 200 to 800 Y
-			var target_x = randf_range(300, 1700)
-			var target_y = randf_range(200, 800)
-			target_pos = Vector2(target_x, target_y)
+		var diff: Vector3 = target_pos - global_position
+		diff.y = 0.0
+		if diff.length() < 2.5 or randf() < 0.01:
+			target_pos = Vector3(randf_range(-20.0, 20.0), 0.0, randf_range(-10.5, 10.5))
 			diff = target_pos - global_position
+			diff.y = 0.0
+		if diff.length() > 0.5:
+			var dn: Vector3 = diff.normalized()
+			impulse(dn.x * 0.55, dn.z * 0.55)
 
-		# Occasionally push towards target to simulate skating strides
-		if randf() < 0.1:
-			impulse(diff.normalized().x, diff.normalized().y)
+	var hvel := Vector3(linear_velocity.x, 0.0, linear_velocity.z)
+	if hvel.length() > 0.35:
+		visual_yaw = lerp_angle(visual_yaw, atan2(hvel.x, hvel.z), clampf(delta * 8.0, 0.0, 1.0))
+	if visual:
+		visual.rotation.y = visual_yaw
+		if shake_timer > 0.0:
+			shake_timer = maxf(0.0, shake_timer - delta)
+			visual.position = Vector3(randf_range(-0.12, 0.12), 0.0, randf_range(-0.12, 0.12))
+		else:
+			visual.position = Vector3.ZERO
+		visual.animate(delta, hvel.length(), anim_state, 0.0, false)
+		if damage_flash_timer > 0.0:
+			damage_flash_timer = maxf(0.0, damage_flash_timer - delta)
+			visual.set_modulate_color(damage_flash_color)
+		else:
+			visual.set_modulate_color(Color.WHITE)
+	if sight_cone_mesh:
+		sight_cone_mesh.rotation.y = visual_yaw
 
-	var speed = linear_velocity.length()
-	if speed > 5 or speed == 0:
-		linear_damp = 0.9
 
-	counter += 1
-	var anim_name = "Skate Left"
-	var frame = 0
+func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
+	var trans: Transform3D = state.transform
+	if absf(trans.origin.y) > 0.001:
+		trans.origin.y = 0.0
+		state.transform = trans
+	state.linear_velocity.y = 0.0
+	state.angular_velocity = Vector3.ZERO
 
-	# Adjust Sprite facing
-	if linear_velocity.x != 0:
-		sprite.flip_h = (linear_velocity.x > 0)
-
-	if speed > 5:
-		frame = (int(counter / 10.0) % 6)
-
-	if (linear_velocity.abs().x < linear_velocity.abs().y):
-		sprite.flip_h = false
-		anim_name = "Skate Down"
-		if (linear_velocity.y < 0):
-			anim_name = "Skate Up"
-
-	if not Globals.referee_textures.has(anim_name):
-		return
-
-	sprite.texture = Globals.referee_textures[anim_name]
-
-	var spacing = 192
-	sprite.region_rect = Rect2(frame * spacing, 0, 192, 192)
-	sprite.region_enabled = true
-
-	skate_dir = skate_dir.lerp(self.linear_velocity, 0.03)
-
-	_update_cone_visuals()
-
-func impulse(dx: float, dy: float) -> void:
-	last_move = Vector2(dx, dy)
-	apply_impulse(last_move * 300.0) # Arbitrary speed
-
-func _update_cone_visuals():
-	if not sight_polygon:
-		return
-	if knocked_over > Globals.ticks:
-		sight_polygon.visible = false
-		return
-	sight_polygon.visible = true
-
-	var facing_dir = linear_velocity.normalized()
-	if facing_dir.length_squared() < 0.1:
-		facing_dir = last_move.normalized()
-	if facing_dir.length_squared() < 0.1:
-		facing_dir = Vector2.RIGHT
-
-	var points = PackedVector2Array()
-	points.append(Vector2.ZERO)
-	var num_segments = 10
-	var base_angle = facing_dir.angle()
-	var start_angle = base_angle - cone_angle / 2.0
-
-	for i in range(num_segments + 1):
-		var a = start_angle + cone_angle * (float(i) / num_segments)
-		points.append(Vector2(cos(a), sin(a)) * cone_radius)
-	sight_polygon.polygon = points
-
-func is_in_cone(point: Vector2) -> bool:
-	if knocked_over > Globals.ticks:
-		return false
-	var diff = point - global_position
-	if diff.length() > cone_radius:
-		return false
-
-	var facing_dir = linear_velocity.normalized()
-	if facing_dir.length_squared() < 0.1:
-		facing_dir = last_move.normalized()
-	if facing_dir.length_squared() < 0.1:
-		facing_dir = Vector2.RIGHT
-
-	var angle_to_point = facing_dir.angle_to(diff.normalized())
-	return abs(angle_to_point) <= cone_angle / 2.0
-
-func _integrate_forces(state: PhysicsDirectBodyState2D) -> void:
 	if anim_state == "fighting":
-		state.angular_velocity = 0
 		return
-
 	if anim_state == "lerping":
-		var trans = state.get_transform()
-		trans.origin = trans.origin.lerp(initial_position, 0.05)
-		state.set_transform(trans)
-		state.linear_velocity = Vector2.ZERO
-		state.angular_velocity = 0
+		trans = state.transform
+		trans.origin = trans.origin.lerp(initial_position, 0.06)
+		trans.origin.y = 0.0
+		state.transform = trans
+		state.linear_velocity = Vector3.ZERO
 		return
-
 	if needs_reset:
-		var trans = state.get_transform()
-		trans.origin = initial_position
-		state.set_transform(trans)
-		state.linear_velocity = Vector2.ZERO
-		state.angular_velocity = 0
+		trans = state.transform
+		trans.origin = Vector3(initial_position.x, 0.0, initial_position.z)
+		state.transform = trans
+		state.linear_velocity = Vector3.ZERO
 		needs_reset = false
 		return
-
-func swap_colors_in_texture(tex: Texture2D) -> ImageTexture:
-	return swap_color_in_texture(
-		swap_color_in_texture(
-			swap_color_in_texture(
-				tex, Globals.shirt_color
-			), Globals.helmet_color
-		), Globals.skate_color
-	)
-func swap_color_in_texture(tex: Texture2D, from_col: Color) -> ImageTexture:
-	# Convert Texture2D to an Image you can edit
-	var img: Image = tex.get_image()
-	#img.lock() # Required for fast pixel manipulation in some contexts
-	 # Loop through every pixel coordinates (x, y)
-	for x in range(img.get_width()):
-		for y in range(img.get_height()):
-			var current_color = img.get_pixel(x, y)
-			# Optional: add a small tolerance check if dealing with compressed/anti-aliased art
-			if current_color.is_equal_approx(from_col):
-				var to_col = Color(0.01, 0.01, 0.01)
-				if int(x / 6.0) % 2 == 0 and y > 95 and y < 120:
-					to_col = Color.LIGHT_GRAY
-				img.set_pixel(x, y, to_col)
-	#img.unlock()
-	# Create a new ImageTexture from the modified Image
-	return ImageTexture.create_from_image(img)

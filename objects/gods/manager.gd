@@ -1,6 +1,7 @@
-class_name Manager extends Node2D
+class_name Manager
+extends Node3D
 
-signal shot(team: bool, position: Vector2, vector: Vector2)
+signal shot(team: bool, position: Vector3, vector: Vector3)
 
 const FAN_SCENE = preload("res://objects/environment/fan.tscn")
 const PAUSE_MENU_SCRIPT = preload("res://objects/gods/pause_menu.gd")
@@ -19,11 +20,29 @@ var ui_layer: CanvasLayer
 var score_label: Label
 var timer_label: Label
 var period_label: Label
+var hud_hint_label: Label
+var puck_pointer_label: Label
 var anim_manager: AnimationManager
-var main_camera: Camera2D
+var main_camera: Camera3D
 var pause_menu: PauseMenu = null
 var fight_controller: FightController = null
 var mites_controller: MitesController = null
+
+# Third-person camera state
+enum CameraMode {
+	THIRD_PERSON_FOLLOW,
+	THIRD_PERSON_PUCK_LOCK,
+	BROADCAST_3D,
+}
+var camera_mode: CameraMode = CameraMode.THIRD_PERSON_FOLLOW
+var cam_yaw: float = 0.0 # Direction camera looks in XZ: (cos(yaw), 0, sin(yaw))
+var cam_pitch: float = 0.46 # Radians elevation angle above skater
+var cam_distance: float = 8.6
+var cam_current_pos: Vector3 = Vector3(-12.0, 6.0, 0.0)
+var cam_current_look: Vector3 = Vector3(0.0, 0.9, 0.0)
+var cam_shake: float = 0.0
+var _cam_initialized: bool = false
+var _rmb_orbiting: bool = false
 
 # Power play / status / broadcast banner UI
 var pp_panel: PanelContainer = null
@@ -56,13 +75,13 @@ var shootout_away_results: Array[String] = []
 var shootout_home_idx: int = 0
 var shootout_away_idx: int = 0
 var shootout_shooter: Skater = null
-var shootout_shot_clock: float = 10.0
+var shootout_shot_clock: float = 12.0
 var shootout_puck_released_timer: float = 0.0
 var shootout_goalie_touched: bool = false
 var shootout_panel: PanelContainer = null
 var shootout_label: Label = null
 
-# Replay state
+# 3D Replay state
 var replay_buffer: Array = []
 var is_replay: bool = false
 var replay_index: int = 0
@@ -77,7 +96,11 @@ func _enter_tree() -> void:
 
 
 func _ready() -> void:
-	main_camera = Camera2D.new()
+	main_camera = Camera3D.new()
+	main_camera.name = "MainCamera3D"
+	main_camera.fov = 62.0
+	main_camera.near = 0.1
+	main_camera.far = 220.0
 	add_child(main_camera)
 	main_camera.make_current()
 
@@ -87,14 +110,7 @@ func _ready() -> void:
 
 	setup_multiplayer()
 
-	var ghosts_node = get_node_or_null("Ghosts")
-	if ghosts_node:
-		for child in ghosts_node.get_children():
-			if child.name.begins_with("Player"):
-				var cam = child.get_node_or_null("Camera2D")
-				if cam:
-					child.remove_child(cam)
-					cam.queue_free()
+	setup_ui()
 
 	if not is_practice:
 		anim_manager = AnimationManager.new()
@@ -104,67 +120,87 @@ func _ready() -> void:
 		mites_controller = MITES_CONTROLLER_SCRIPT.new()
 		add_child(mites_controller)
 		time_remaining = Globals.period_length
-		setup_ui()
 		Globals.clear_match_stats()
-		var lights = %Lights.get_children()
-		lights[0].color = StatBook.TEAMS[Globals.home_team_index]["body_color"]
-		lights[0].color.v = 1
-		lights[1].color = StatBook.TEAMS[Globals.home_team_index]["head_color"]
-		lights[1].color.v = 1
-		lights[2].color = StatBook.TEAMS[Globals.home_team_index]["foot_color"]
-		lights[2].color.v = 1
-		var home_logo = StatBook.TEAMS[Globals.home_team_index]["logo"]
-		var home_logo_type = StatBook.TEAMS[Globals.home_team_index]["logo_style"]
-		var logo_texture = load("res://sprites/logos/Clip {0}.png".format([home_logo]))
-		if home_logo_type == 2:
-			var logol = get_node_or_null("Logo2L")
-			var logor = get_node_or_null("Logo2R")
-			if logol:
-				logol.visible = true
-				logol.texture = logo_texture
-			if logor:
-				logor.visible = true
-				logor.texture = logo_texture
-		elif home_logo_type == 1:
-			var logoc = get_node_or_null("Logo1C")
-			if logoc:
-				logoc.visible = true
-				logoc.texture = logo_texture
+	else:
+		if score_label:
+			score_label.text = "PRACTICE RINK"
+		if period_label:
+			period_label.text = "Free Skate"
+		if timer_label:
+			timer_label.text = ""
 
-	for y in range(0, 4):
-		for x in range(0, 2000, 50):
-			var path: int = x + y * 50
-			@warning_ignore("integer_division")
-			if int(path / 150) % 3 == 0:
-				continue
-			if not (y == 0 and ((x >= 450 and x <= 660) or (x >= 1350 and x <= 1560))):
-				var fan = FAN_SCENE.instantiate()
-				add_child(fan)
-				fan.global_position = Vector2(x + y * 20, 50 + y * -50)
+	_spawn_3d_crowd()
 
-			if x > 900 and x < 1120 and y == 0:  # no people near penalty box
-				continue
-			var fan2: Fan = FAN_SCENE.instantiate()
-			add_child(fan2)
-			fan2.global_position = Vector2(x + y * 20, y * 50 + 1024)
-			fan2.scale.y = -1
-			fan2.z_index = -y
-	for x in range(0, 4):
-		for y in range(0, 1024, 50):
-			var path: int = y + x * 50
-			@warning_ignore("integer_division")
-			if int(path / 150) % 3 == 0:
-				continue
-			var fan = FAN_SCENE.instantiate()
-			fan.side = true
-			add_child(fan)
-			fan.global_position = Vector2(x * -50, y + x * 20)
 
-			var fan2: Fan = FAN_SCENE.instantiate()
-			fan2.side = true
-			add_child(fan2)
-			fan2.global_position = Vector2(x * 50 + 2048, y + x * 20)
-			fan2.scale.x = -1
+func _spawn_3d_crowd() -> void:
+	var crowd_root := Node3D.new()
+	crowd_root.name = "Crowd3D"
+	add_child(crowd_root)
+
+	# North & South tiered stands
+	for row in range(3):
+		var y_pos: float = 0.85 + float(row) * 0.95
+		var z_dist: float = Globals.RINK_HALF_WIDTH + 3.2 + float(row) * 1.9
+		for xi in range(-26, 27, 3):
+			# Keep clear of bench openings
+			if row == 0 and absf(float(xi)) < 11.0:
+				continue
+			for sz in [-1.0, 1.0]:
+				var fan: Fan = FAN_SCENE.instantiate()
+				fan.position = Vector3(float(xi) + randf_range(-0.4, 0.4), y_pos, sz * z_dist)
+				crowd_root.add_child(fan)
+
+	# East & West end stands
+	for row in range(2):
+		var y_pos: float = 0.85 + float(row) * 0.95
+		var x_dist: float = Globals.RINK_HALF_LENGTH + 2.6 + float(row) * 1.9
+		for zi in range(-12, 13, 3):
+			for sx in [-1.0, 1.0]:
+				var fan: Fan = FAN_SCENE.instantiate()
+				fan.side = true
+				fan.position = Vector3(sx * x_dist, y_pos, float(zi) + randf_range(-0.4, 0.4))
+				crowd_root.add_child(fan)
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if event is InputEventKey and event.pressed and not event.is_echo():
+		if event.physical_keycode == KEY_C:
+			cycle_camera_mode()
+			get_viewport().set_input_as_handled()
+	elif event is InputEventJoypadButton and event.pressed and not event.is_echo():
+		if event.button_index == JOY_BUTTON_RIGHT_STICK:
+			cycle_camera_mode()
+			get_viewport().set_input_as_handled()
+	elif event is InputEventMouseButton:
+		if event.button_index == MOUSE_BUTTON_RIGHT:
+			_rmb_orbiting = event.pressed
+		elif event.pressed and event.button_index == MOUSE_BUTTON_WHEEL_UP:
+			cam_distance = clampf(cam_distance - 0.65, 5.8, 13.5)
+		elif event.pressed and event.button_index == MOUSE_BUTTON_WHEEL_DOWN:
+			cam_distance = clampf(cam_distance + 0.65, 5.8, 13.5)
+	elif event is InputEventMouseMotion and _rmb_orbiting:
+		cam_yaw = wrapf(cam_yaw + event.relative.x * 0.0055, -PI, PI)
+		cam_pitch = clampf(cam_pitch + event.relative.y * 0.004, 0.24, 0.92)
+
+
+func cycle_camera_mode() -> void:
+	camera_mode = ((int(camera_mode) + 1) % 3) as CameraMode
+	var labels := ["3rd-Person Follow", "3rd-Person Puck Lock", "Broadcast 3D"]
+	show_banner("CAMERA: %s" % labels[int(camera_mode)], Color(0.35, 0.85, 1.0), 1.6)
+	_update_hud_hint()
+
+
+func add_camera_shake(amount: float) -> void:
+	cam_shake = minf(0.65, cam_shake + amount)
+
+
+func get_rink_builder() -> RinkBuilder3D:
+	var parent_node := get_parent()
+	if parent_node != null:
+		var rb := parent_node.get_node_or_null("RinkBuilder3D") as RinkBuilder3D
+		if rb != null:
+			return rb
+	return null
 
 
 func toggle_pause() -> void:
@@ -177,7 +213,8 @@ func toggle_pause() -> void:
 
 
 func setup_multiplayer() -> void:
-	Input.joy_connection_changed.connect(_on_joy_connection_changed)
+	if not Input.joy_connection_changed.is_connected(_on_joy_connection_changed):
+		Input.joy_connection_changed.connect(_on_joy_connection_changed)
 	_update_players()
 
 
@@ -193,18 +230,16 @@ func _update_players() -> void:
 	if not player1:
 		return
 
-	var active_devices = Globals.player_devices.duplicate()
-
+	var active_devices: Array = Globals.player_devices.duplicate()
 	if active_devices.size() == 0:
-		var joypads = Input.get_connected_joypads()
+		var joypads := Input.get_connected_joypads()
 		for joy_id in joypads:
 			if active_devices.size() < 4:
 				active_devices.append(joy_id)
-
 		if active_devices.size() == 0:
-			active_devices.append(-2)
+			active_devices.append(Globals.DEVICE_KEYBOARD_1)
 
-	var current_players = []
+	var current_players: Array = []
 	for child in ghosts_node.get_children():
 		if child.name.begins_with("Player"):
 			current_players.append(child)
@@ -212,38 +247,30 @@ func _update_players() -> void:
 	for i in range(current_players.size(), active_devices.size()):
 		var new_player = player1.duplicate()
 		new_player.name = "Player" + str(i + 1)
-
-		var cam = new_player.get_node_or_null("Camera2D")
-		if cam:
-			new_player.remove_child(cam)
-			cam.queue_free()
-
 		ghosts_node.add_child(new_player)
 		current_players.append(new_player)
 
 	var team1 = get_node_or_null("Team1")
 	var team2 = get_node_or_null("Team2")
-	var home_skaters = team1.get_children() if team1 else []
-	var away_skaters = team2.get_children() if team2 else []
+	var home_skaters: Array = team1.get_children() if team1 else []
+	var away_skaters: Array = team2.get_children() if team2 else []
 
-	var home_assigned_count = 0
-	var away_assigned_count = 0
-
-	var all_team_skaters = home_skaters + away_skaters
+	var all_team_skaters: Array = home_skaters + away_skaters
 	for child in get_children():
 		if child is Goalie:
 			all_team_skaters.append(child)
-
 	for skater in all_team_skaters:
 		skater.ghost = null
 
+	var home_assigned_count: int = 0
+	var away_assigned_count: int = 0
 	for i in range(current_players.size()):
 		var p = current_players[i]
 		if i < active_devices.size():
 			p.device_id = active_devices[i]
 			p.player_index = i
-			p.set_color(Globals.player_colors[i])
-			var team_choice = 0
+			p.set_color(Globals.player_colors[i % Globals.player_colors.size()])
+			var team_choice: int = 0
 			if i < Globals.player_teams.size():
 				team_choice = Globals.player_teams[i]
 
@@ -281,10 +308,7 @@ func get_active_players() -> Array:
 
 func _team_has_human(is_home: bool) -> bool:
 	var team_target: int = 0 if is_home else 1
-	var active_players := get_active_players()
-	if active_players.is_empty():
-		return false
-	for p in active_players:
+	for p in get_active_players():
 		var idx: int = p.player_index
 		var choice: int = Globals.player_teams[idx] if (idx >= 0 and idx < Globals.player_teams.size()) else 0
 		if choice == team_target:
@@ -329,22 +353,21 @@ func toggle_human_goalie_pull() -> String:
 	if g.pulled:
 		g.return_to_net()
 		return "Goalie returned to net."
-	else:
-		g.pull()
-		var tname: String = StatBook.TEAMS[Globals.home_team_index if is_home else Globals.away_team_index]["name"]
-		show_banner("EMPTY NET! %s pulls the goalie!" % tname, Color(1.0, 0.7, 0.15), 2.5)
-		return "Goalie pulled! Extra attacker on ice."
+	g.pull()
+	var tname: String = StatBook.TEAMS[Globals.home_team_index if is_home else Globals.away_team_index]["name"]
+	show_banner("EMPTY NET! %s pulls the goalie!" % tname, Color(1.0, 0.7, 0.15), 2.5)
+	return "Goalie pulled! Extra attacker on ice."
 
 
 func call_human_line_change() -> int:
 	var is_home: bool = _get_primary_human_is_home()
 	var team_node := get_node_or_null("Team1" if is_home else "Team2")
-	var bench := get_tree().root.get_node_or_null("Rink/HomeBench" if is_home else "Rink/AwayBench")
+	var bench := get_parent().get_node_or_null("HomeBench" if is_home else "AwayBench")
 	if team_node == null:
 		return 0
 	var count: int = 0
 	for child in team_node.get_children():
-		if child is Skater and not child.is_out_of_play() and child.puck == null and child.anim_state == "":
+		if child is Skater and not child.is_out_of_play() and child.anim_state == "":
 			child.start_bench_swap(bench)
 			count += 1
 	return count
@@ -355,7 +378,6 @@ func _check_ai_late_goalie_pull() -> void:
 		return
 	if time_remaining > 45.0 or time_remaining <= 2.0:
 		return
-
 	for is_home in [true, false]:
 		if _team_has_human(is_home):
 			continue
@@ -381,14 +403,14 @@ func call_penalty_on_skater(offender: Skater, ref: Referee, duration: float = 30
 	if delayed_penalty_offender != null:
 		return
 
-	# Check who currently controls the puck
-	var offending_has_puck: bool = false
+	var offending_touched_puck: bool = false
 	for p in get_tree().get_nodes_in_group("pucks"):
-		if p is Puck and p.posessor != null and p.posessor.home_team == offender.home_team:
-			offending_has_puck = true
-			break
+		if p is Puck and p.last_touch_skater != null and is_instance_valid(p.last_touch_skater):
+			if p.last_touch_skater.home_team == offender.home_team and p.last_touch_skater.global_position.distance_to(p.global_position) < 2.8:
+				offending_touched_puck = true
+				break
 
-	if offending_has_puck:
+	if offending_touched_puck:
 		_enforce_penalty(offender, ref, duration)
 	else:
 		delayed_penalty_offender = offender
@@ -396,9 +418,7 @@ func call_penalty_on_skater(offender: Skater, ref: Referee, duration: float = 30
 		delayed_penalty_duration = duration
 		if ref != null and is_instance_valid(ref):
 			ref.set_delayed_penalty_signal(true)
-		# Pull non-offending team's goalie for 6v5 advantage during delayed penalty
-		var non_offending_home: bool = not offender.home_team
-		var g := get_team_goalie(non_offending_home)
+		var g := get_team_goalie(not offender.home_team)
 		if g != null and not g.pulled:
 			g.pull()
 			delayed_penalty_pulled_goalie = g
@@ -447,7 +467,7 @@ func _enforce_penalty(offender: Skater, ref: Referee, duration: float) -> void:
 		anim_manager.set_phase(AnimationManager.Phase.PRE_PENALTY_SKATE)
 	if ref != null and is_instance_valid(ref):
 		ref.anim_state = "skate_to"
-		ref.target_pos = Vector2(1005.5, 509)
+		ref.target_pos = Vector3(0.0, 0.0, -2.5)
 
 
 func _release_earliest_minor_penalty(penalized_home_team: bool) -> bool:
@@ -471,15 +491,11 @@ func try_start_fight(s1: Skater, s2: Skater, total_heat: float, was_grabbing: bo
 		return false
 	if s1 == null or s2 == null or s1 == s2 or not is_instance_valid(s1) or not is_instance_valid(s2):
 		return false
-	if s1.is_queued_for_deletion() or s2.is_queued_for_deletion():
-		return false
 	if anim_manager.current_phase != AnimationManager.Phase.PLAYING:
 		return false
 	if fight_controller.active or fight_cooldown > 0.0 or is_overtime_active() or shootout_active:
 		return false
-	if s1.is_out_of_play() or s2.is_out_of_play():
-		return false
-	if is_extra_attacker(s1) or is_extra_attacker(s2):
+	if s1.is_out_of_play() or s2.is_out_of_play() or is_extra_attacker(s1) or is_extra_attacker(s2):
 		return false
 
 	var human_involved: bool = (s1.ghost != null or s2.ghost != null)
@@ -488,13 +504,10 @@ func try_start_fight(s1: Skater, s2: Skater, total_heat: float, was_grabbing: bo
 		trigger = true
 	elif total_heat >= 85.0:
 		trigger = true if human_involved else (randf() < 0.45)
-
 	if not trigger:
 		return false
 
 	cancel_delayed_penalty()
-	if not is_instance_valid(s1) or not is_instance_valid(s2) or s1.is_queued_for_deletion() or s2.is_queued_for_deletion():
-		return false
 	anim_manager.set_phase(AnimationManager.Phase.FIGHT)
 	fight_controller.start_fight(s1, s2, self)
 	if not fight_controller.active:
@@ -508,20 +521,14 @@ func try_start_ref_fight(skater: Skater, ref: Referee) -> bool:
 		return false
 	if skater == null or ref == null or not is_instance_valid(skater) or not is_instance_valid(ref):
 		return false
-	if skater.is_queued_for_deletion() or ref.is_queued_for_deletion():
-		return false
 	if anim_manager.current_phase != AnimationManager.Phase.PLAYING:
 		return false
 	if fight_controller.active or is_overtime_active() or shootout_active:
 		return false
-	if skater.is_out_of_play() or is_extra_attacker(skater):
-		return false
-	if randf() >= 0.01:
+	if skater.is_out_of_play() or is_extra_attacker(skater) or randf() >= 0.01:
 		return false
 
 	cancel_delayed_penalty()
-	if not is_instance_valid(skater) or not is_instance_valid(ref) or skater.is_queued_for_deletion() or ref.is_queued_for_deletion():
-		return false
 	anim_manager.set_phase(AnimationManager.Phase.FIGHT)
 	fight_controller.start_fight(skater, ref, self)
 	if not fight_controller.active:
@@ -609,19 +616,16 @@ func start_shootout() -> void:
 
 
 func setup_shootout_turn() -> void:
-	# Hide referees during shootout
 	for ref in get_tree().get_nodes_in_group("referees"):
 		if ref.has_method("set_shootout_hidden"):
 			ref.set_shootout_hidden(true)
 
-	# Return goalies to net
 	for child in get_children():
 		if child is Goalie:
 			if child.pulled:
 				child.return_to_net()
 			child.home()
 
-	# Pick active shooter
 	var team_node := get_node_or_null("Team1" if shootout_turn_home else "Team2")
 	var chosen: Skater = null
 	if team_node and team_node.get_child_count() > 0:
@@ -633,25 +637,24 @@ func setup_shootout_turn() -> void:
 			shootout_away_idx += 1
 
 	shootout_shooter = chosen
-	shootout_shot_clock = 10.0
+	shootout_shot_clock = 12.0
 	shootout_puck_released_timer = 0.0
 	shootout_goalie_touched = false
 
-	# Bench everyone except chosen shooter
+	var start_x: float = -1.6 if shootout_turn_home else 1.6
 	for s in get_tree().get_nodes_in_group("skaters"):
 		if s is Skater:
 			s.ghost = null
 			if s == chosen:
 				s.set_ot_benched(false)
 				s.home()
-				s.initial_position = Vector2(1005.5, 509.0)
-				s.global_position = Vector2(1005.5, 509.0)
-				s.facing_dir = Vector2(1.0, 0.0) if s.home_team else Vector2(-1.0, 0.0)
+				s.initial_position = Vector3(start_x, 0.0, 0.0)
+				s.global_position = Vector3(start_x, 0.0, 0.0)
+				s.facing_dir = Vector3(1.0, 0.0, 0.0) if s.home_team else Vector3(-1.0, 0.0, 0.0)
 				s.anim_state = "lerping"
 			else:
 				s.set_ot_benched(true)
 
-	# Assign human player ghosts to shooter / goalie
 	var assigned_shooter: bool = false
 	var def_goalie := get_team_goalie(not shootout_turn_home)
 	if def_goalie:
@@ -665,14 +668,14 @@ func setup_shootout_turn() -> void:
 			chosen.ghost = p
 			p.skater = chosen
 			assigned_shooter = true
+			cam_yaw = 0.0 if shootout_turn_home else PI
 		elif player_is_home != shootout_turn_home and Globals.allow_goalie_control and def_goalie != null and def_goalie.ghost == null:
 			def_goalie.ghost = p
 			p.skater = def_goalie
 
-	# Place puck at center ice
 	for p in get_tree().get_nodes_in_group("pucks"):
 		if p is Puck:
-			p.home(Vector2(1005.5, 509.0))
+			p.home(Vector3(0.0, 0.06, 0.0))
 			p.visible = true
 			p.freeze = true
 			p.colidable = true
@@ -687,12 +690,11 @@ func begin_shootout_attempt() -> void:
 	if shootout_shooter != null and is_instance_valid(shootout_shooter):
 		shootout_shooter.anim_state = ""
 		shootout_shooter.needs_reset = false
-		for p in get_tree().get_nodes_in_group("pucks"):
-			if p is Puck:
-				p.freeze = false
-				p.assign_possessor(shootout_shooter)
-				break
-	Globals.play_sound_at("Blip2", Vector2(1005.5, 509.0), false)
+	for p in get_tree().get_nodes_in_group("pucks"):
+		if p is Puck:
+			p.freeze = false
+			p.colidable = true
+	Globals.play_sound_at("Blip2", Vector3.ZERO, false)
 
 
 func on_shootout_goalie_touch(goalie: Goalie) -> void:
@@ -714,7 +716,6 @@ func step_shootout(delta: float) -> void:
 	if shootout_shot_clock <= 0.0:
 		conclude_shootout_attempt(false)
 		return
-
 	var puck_node: Puck = null
 	for p in get_tree().get_nodes_in_group("pucks"):
 		if p is Puck:
@@ -722,22 +723,17 @@ func step_shootout(delta: float) -> void:
 			break
 	if puck_node == null:
 		return
-
-	if puck_node.posessor != shootout_shooter:
+	if shootout_goalie_touched:
 		shootout_puck_released_timer += delta
-		if shootout_goalie_touched and shootout_puck_released_timer > 0.35:
+		if shootout_puck_released_timer > 0.6:
 			conclude_shootout_attempt(false)
 			return
-		# Puck went wide past goal line or stopped moving
-		if shootout_turn_home and puck_node.global_position.x > 1750.0 and shootout_puck_released_timer > 0.25:
-			conclude_shootout_attempt(false)
-			return
-		if not shootout_turn_home and puck_node.global_position.x < 260.0 and shootout_puck_released_timer > 0.25:
-			conclude_shootout_attempt(false)
-			return
-		if shootout_puck_released_timer > 1.8:
-			conclude_shootout_attempt(false)
-			return
+	if shootout_turn_home and puck_node.global_position.x > Globals.AWAY_GOAL_X + 0.6:
+		conclude_shootout_attempt(false)
+		return
+	if not shootout_turn_home and puck_node.global_position.x < Globals.HOME_GOAL_X - 0.6:
+		conclude_shootout_attempt(false)
+		return
 
 
 func conclude_shootout_attempt(scored: bool) -> void:
@@ -747,11 +743,11 @@ func conclude_shootout_attempt(scored: bool) -> void:
 		if shootout_turn_home:
 			shootout_home_goals += 1
 			shootout_home_results.append("O")
-			Globals.play_sound_at("GoalHome", global_position, false)
+			Globals.play_sound_at("GoalHome", Vector3.ZERO, false)
 		else:
 			shootout_away_goals += 1
 			shootout_away_results.append("O")
-			Globals.play_sound_at("GoalAway", global_position, false)
+			Globals.play_sound_at("GoalAway", Vector3.ZERO, false)
 		if shootout_shooter != null and is_instance_valid(shootout_shooter):
 			shootout_shooter.celebrating = true
 			shootout_shooter.anim_state = "skating_around"
@@ -761,7 +757,7 @@ func conclude_shootout_attempt(scored: bool) -> void:
 			shootout_home_results.append("X")
 		else:
 			shootout_away_results.append("X")
-		Globals.play_sound_at("Blip1", global_position, false)
+		Globals.play_sound_at("Blip1", Vector3.ZERO, false)
 		show_banner("SAVED!" if shootout_goalie_touched else "NO GOAL!", Color(0.95, 0.35, 0.25), 2.0)
 
 	for p in get_tree().get_nodes_in_group("pucks"):
@@ -777,7 +773,6 @@ func advance_shootout_turn() -> void:
 	var h_taken: int = shootout_home_results.size()
 	var a_taken: int = shootout_away_results.size()
 	var clinched: bool = false
-
 	if shootout_round <= 3:
 		var h_rem: int = 3 - h_taken
 		var a_rem: int = 3 - a_taken
@@ -807,7 +802,6 @@ func advance_shootout_turn() -> void:
 	else:
 		shootout_turn_home = true
 		shootout_round += 1
-
 	if anim_manager:
 		anim_manager.set_phase(AnimationManager.Phase.SHOOTOUT_SETUP)
 
@@ -822,7 +816,7 @@ func _update_shootout_ui() -> void:
 	var a_name: String = StatBook.TEAMS[Globals.away_team_index]["name"]
 	var h_marks: String = " ".join(shootout_home_results)
 	var a_marks: String = " ".join(shootout_away_results)
-	var total_slots: int = max(3, shootout_round)
+	var total_slots: int = maxi(3, shootout_round)
 	for _i in range(shootout_home_results.size(), total_slots):
 		h_marks = (h_marks + " -").strip_edges()
 	for _i in range(shootout_away_results.size(), total_slots):
@@ -843,19 +837,16 @@ func finish_match() -> void:
 func start_mites_intermission() -> void:
 	if mites_controller == null:
 		return
-	# Hide regular skaters, goalies, referee, and outer nets during Mites on Ice
 	for s in get_tree().get_nodes_in_group("skaters"):
 		if s is Skater and not s.is_in_penalty():
 			s.visible = false
+			if s.stick:
+				s.stick.set_stick_active(false)
 	for child in get_children():
 		if child is Goalie:
 			child.visible = false
 	for ref in get_tree().get_nodes_in_group("referees"):
 		ref.visible = false
-	for net_name in ["Node", "Node2"]:
-		var net := get_node_or_null(net_name)
-		if net != null:
-			net.visible = false
 	mites_controller.start_mites(self)
 
 
@@ -870,21 +861,12 @@ func stop_mites_intermission() -> void:
 			child.visible = true
 	for ref in get_tree().get_nodes_in_group("referees"):
 		ref.visible = true
-	for net_name in ["Node", "Node2"]:
-		var net := get_node_or_null(net_name)
-		if net != null:
-			net.visible = true
 
 
 func _process(delta: float) -> void:
 	if not is_practice:
 		if fight_cooldown > 0.0 and anim_manager.current_phase == AnimationManager.Phase.PLAYING:
 			fight_cooldown = maxf(0.0, fight_cooldown - delta)
-
-		if toast_timer > 0.0:
-			toast_timer -= delta
-			if toast_timer <= 0.0 and toast_panel:
-				toast_panel.visible = false
 
 		if anim_manager.current_phase == AnimationManager.Phase.PLAYING:
 			if time_remaining > 0.0:
@@ -896,84 +878,176 @@ func _process(delta: float) -> void:
 
 		update_ui()
 
-	# Update Camera Position & Zoom
-	if main_camera:
-		var target_pos = Vector2.ZERO
-		var target_zoom = Vector2.ONE
+	if toast_timer > 0.0:
+		toast_timer -= delta
+		if toast_timer <= 0.0 and toast_panel:
+			toast_panel.visible = false
 
-		if fight_controller != null and fight_controller.active:
-			target_pos = fight_controller.center_pos
-			target_zoom = Vector2(1.25, 1.25)
-		elif anim_manager != null and (
-			anim_manager.current_phase == AnimationManager.Phase.POST_PERIOD_SKATE_OUT
-			or anim_manager.current_phase == AnimationManager.Phase.POST_PERIOD_WAIT
-			or anim_manager.current_phase == AnimationManager.Phase.INTERMISSION_MITES
-			or anim_manager.current_phase == AnimationManager.Phase.PRE_PERIOD_SKATE
-			or anim_manager.current_phase == AnimationManager.Phase.PRE_PERIOD_LERP
-		):
-			target_pos = Vector2(1005.5, 509.0)
-		elif shootout_active and shootout_shooter != null and is_instance_valid(shootout_shooter):
-			var goal_x: float = 1710.0 if shootout_turn_home else 301.0
-			target_pos = shootout_shooter.global_position.lerp(Vector2(goal_x, 509.0), 0.3)
-		else:
-			var target_count = 0
-			var team1 = get_node_or_null("Team1")
-			var team2 = get_node_or_null("Team2")
-			var all_skaters = []
-			if team1:
-				all_skaters += team1.get_children()
-			if team2:
-				all_skaters += team2.get_children()
-			for child in get_children():
-				if child is Goalie:
-					all_skaters.append(child)
+	_update_third_person_camera(delta)
+	_update_offscreen_puck_indicator()
 
-			for skater in all_skaters:
-				if skater.ghost != null:
-					target_pos += skater.global_position
-					target_count += 1
-			if target_count > 0:
-				target_pos /= target_count
-			target_count = 1
-			var pucks_node = get_node_or_null("Pucks")
-			if pucks_node:
-				for puck in pucks_node.get_children():
-					if puck is Puck:
-						target_pos += puck.global_position
-						target_count += 1
-						break
 
-			if target_count > 0:
-				target_pos /= target_count
-				if anim_manager:
-					var phase = anim_manager.current_phase
-					if phase == AnimationManager.Phase.POST_PERIOD_SKATE_OUT \
-							or phase == AnimationManager.Phase.POST_PERIOD_WAIT:
-						target_pos = Vector2(1005.5, 509)
+func _update_third_person_camera(delta: float) -> void:
+	if main_camera == null:
+		return
 
-		main_camera.global_position = main_camera.global_position.lerp(target_pos, 5.0 * delta)
-		main_camera.zoom = main_camera.zoom.lerp(target_zoom, 4.0 * delta)
+	var desired_pos: Vector3 = Vector3(0.0, 18.0, 24.0)
+	var desired_look: Vector3 = Vector3(0.0, 0.8, 0.0)
 
+	var pucks := get_tree().get_nodes_in_group("pucks")
+	var primary_puck: Puck = pucks[0] as Puck if (pucks.size() > 0 and pucks[0] is Puck) else null
+	var active_players := get_active_players()
+
+	var use_overview: bool = false
+	if is_replay:
+		use_overview = true
+	elif anim_manager != null and anim_manager.current_phase in [
+		AnimationManager.Phase.PRE_GAME_SKATE,
+		AnimationManager.Phase.POST_PERIOD_SKATE_OUT,
+		AnimationManager.Phase.POST_PERIOD_WAIT,
+		AnimationManager.Phase.INTERMISSION_MITES,
+		AnimationManager.Phase.PRE_PERIOD_SKATE,
+	]:
+		use_overview = true
+
+	if fight_controller != null and fight_controller.active:
+		# Dramatic 3D fight camera!
+		desired_look = fight_controller.center_pos + Vector3(0.0, 1.0, 0.0)
+		desired_pos = desired_look + Vector3(0.0, 3.8, 7.6)
+	elif use_overview:
+		var focus := Vector3.ZERO
+		if is_replay and primary_puck != null:
+			focus = primary_puck.global_position * 0.75
+		desired_look = Vector3(focus.x, 0.6, focus.z * 0.4)
+		desired_pos = Vector3(focus.x * 0.55, 16.5, 22.5 + focus.z * 0.25)
+	elif active_players.size() == 1 and active_players[0].skater != null and is_instance_valid(active_players[0].skater) and camera_mode != CameraMode.BROADCAST_3D:
+		# True 3D Third-Person Camera behind the player's skater!
+		var sk: Node3D = active_players[0].skater
+		var sk_pos: Vector3 = sk.global_position
+		var attack_yaw: float = 0.0 if ("home_team" in sk and sk.home_team) else PI
+
+		if not _cam_initialized:
+			cam_yaw = attack_yaw
+			_cam_initialized = true
+
+		# Automatic gentle yaw guidance when NOT manually RMB-orbiting
+		if not _rmb_orbiting:
+			if camera_mode == CameraMode.THIRD_PERSON_PUCK_LOCK and primary_puck != null:
+				var to_p := Vector3(primary_puck.global_position.x - sk_pos.x, 0.0, primary_puck.global_position.z - sk_pos.z)
+				if to_p.length() > 3.8:
+					var puck_yaw: float = atan2(to_p.z, to_p.x)
+					cam_yaw = lerp_angle(cam_yaw, puck_yaw, clampf(delta * 2.8, 0.0, 1.0))
+				else:
+					# Steady view toward attacking goal while handling puck up close!
+					cam_yaw = lerp_angle(cam_yaw, attack_yaw, clampf(delta * 1.4, 0.0, 1.0))
+			else:
+				# THIRD_PERSON_FOLLOW: gently follows forward skating & subtly biases toward play/puck
+				if sk is RigidBody3D:
+					var vel_xz := Vector3(sk.linear_velocity.x, 0.0, sk.linear_velocity.z)
+					var cam_fwd := Vector3(cos(cam_yaw), 0.0, sin(cam_yaw))
+					if vel_xz.length() > 2.2 and vel_xz.normalized().dot(cam_fwd) > 0.15:
+						var vel_yaw: float = atan2(vel_xz.z, vel_xz.x)
+						cam_yaw = lerp_angle(cam_yaw, vel_yaw, clampf(delta * 1.35, 0.0, 1.0))
+
+		var fwd := Vector3(cos(cam_yaw), 0.0, sin(cam_yaw))
+		var horiz_dist: float = cos(cam_pitch) * cam_distance
+		var height_off: float = sin(cam_pitch) * cam_distance + 1.35
+
+		desired_pos = sk_pos - fwd * horiz_dist + Vector3(0.0, height_off, 0.0)
+		# Keep camera slightly inside outer arena walls so stands never block view
+		desired_pos.x = clampf(desired_pos.x, -Globals.RINK_HALF_LENGTH - 5.5, Globals.RINK_HALF_LENGTH + 5.5)
+		desired_pos.z = clampf(desired_pos.z, -Globals.RINK_HALF_WIDTH - 5.5, Globals.RINK_HALF_WIDTH + 5.5)
+		desired_pos.y = maxf(2.2, desired_pos.y)
+
+		desired_look = sk_pos + fwd * 3.8 + Vector3(0.0, 0.85, 0.0)
+		# Subtle look bias toward puck when it's moderately ahead
+		if primary_puck != null:
+			var to_p: Vector3 = primary_puck.global_position - sk_pos
+			if to_p.length() < 20.0:
+				desired_look = desired_look.lerp(primary_puck.global_position + Vector3(0.0, 0.4, 0.0), 0.22)
+	else:
+		# Broadcast 3D / multi-human local play camera
+		var avg := Vector3.ZERO
+		var count: int = 0
+		for p in active_players:
+			if p.skater != null and is_instance_valid(p.skater):
+				avg += p.skater.global_position
+				count += 1
+		if primary_puck != null:
+			avg += primary_puck.global_position
+			count += 1
+		if count > 0:
+			avg /= float(count)
+		desired_look = Vector3(avg.x, 0.6, avg.z * 0.5)
+		desired_pos = Vector3(avg.x * 0.72, 14.5, 19.5 + avg.z * 0.35)
+
+	if not _cam_initialized:
+		cam_current_pos = desired_pos
+		cam_current_look = desired_look
+		_cam_initialized = true
+	else:
+		var follow_rate: float = 8.5 if camera_mode != CameraMode.BROADCAST_3D else 5.5
+		cam_current_pos = cam_current_pos.lerp(desired_pos, clampf(delta * follow_rate, 0.0, 1.0))
+		cam_current_look = cam_current_look.lerp(desired_look, clampf(delta * (follow_rate + 2.5), 0.0, 1.0))
+
+	var shake_off := Vector3.ZERO
+	if cam_shake > 0.001:
+		shake_off = Vector3(randf_range(-cam_shake, cam_shake), randf_range(-cam_shake, cam_shake), randf_range(-cam_shake, cam_shake))
+		cam_shake = maxf(0.0, cam_shake - delta * 2.2)
+
+	main_camera.global_position = cam_current_pos + shake_off
+	if main_camera.global_position.distance_squared_to(cam_current_look) > 0.01:
+		main_camera.look_at(cam_current_look, Vector3.UP)
+
+
+func _update_offscreen_puck_indicator() -> void:
+	if puck_pointer_label == null or main_camera == null:
+		return
+	var pucks := get_tree().get_nodes_in_group("pucks")
+	if pucks.is_empty() or not (pucks[0] is Puck) or not pucks[0].visible:
+		puck_pointer_label.visible = false
+		return
+	var puck_pos: Vector3 = pucks[0].global_position
+	var vp_rect: Rect2 = get_viewport().get_visible_rect()
+	var is_behind: bool = main_camera.is_position_behind(puck_pos)
+	var screen_pos: Vector2 = main_camera.unproject_position(puck_pos)
+	var inner := vp_rect.grow(-36.0)
+	if not is_behind and inner.has_point(screen_pos):
+		puck_pointer_label.visible = false
+		return
+
+	puck_pointer_label.visible = true
+	var center: Vector2 = vp_rect.size * 0.5
+	var dir: Vector2 = screen_pos - center
+	if is_behind:
+		dir = -dir
+	if dir.length_squared() < 1.0:
+		dir = Vector2.DOWN
+	dir = dir.normalized()
+	var clamped_x: float = clampf(center.x + dir.x * (vp_rect.size.x * 0.44), 38.0, vp_rect.size.x - 110.0)
+	var clamped_y: float = clampf(center.y + dir.y * (vp_rect.size.y * 0.42), 82.0, vp_rect.size.y - 54.0)
+	puck_pointer_label.position = Vector2(clamped_x, clamped_y)
+	var arrow: String = ">" if dir.x > 0.4 else ("<" if dir.x < -0.4 else ("v" if dir.y > 0.0 else "^"))
+	puck_pointer_label.text = "[PUCK %s]" % arrow
+
+
+# --- 3D Replay ---
 
 func start_replay() -> void:
 	is_replay = true
 	replay_index = 0
 	replay_skipped_devices.clear()
-	for s in get_tree().get_nodes_in_group("skaters"):
-		if s is Skater:
-			s.replay_grab_target = null
 	if ui_layer and not replay_label:
 		replay_label = Label.new()
-		replay_label.text = "REPLAY"
+		replay_label.text = "INSTANT REPLAY"
 		replay_label.set_anchors_preset(Control.PRESET_TOP_WIDE)
 		replay_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		replay_label.add_theme_font_size_override("font_size", 48)
 		replay_label.label_settings = LabelSettings.new()
 		replay_label.label_settings.outline_size = 6
-		replay_label.label_settings.font_size = 64
+		replay_label.label_settings.font_size = 54
 		replay_label.label_settings.outline_color = Color.BLACK
 		replay_label.label_settings.font_color = Color.RED
-		replay_label.position = Vector2(0, 100)
+		replay_label.position = Vector2(0, 92)
 		ui_layer.add_child(replay_label)
 	if ui_layer and not replay_skip_margin:
 		replay_skip_margin = MarginContainer.new()
@@ -998,7 +1072,7 @@ func start_replay() -> void:
 func mark_player_replay_skip(device_id: int) -> bool:
 	if not is_replay:
 		return false
-	var found := false
+	var found: bool = false
 	for p in get_active_players():
 		if p.device_id == device_id:
 			found = true
@@ -1030,19 +1104,15 @@ func update_replay_skip_ui() -> void:
 	for p in get_active_players():
 		if replay_skipped_devices.get(p.device_id, false):
 			continue
-		var player_color := Color.WHITE
-		if p.player_index >= 0 and p.player_index < Globals.player_colors.size():
-			player_color = Globals.player_colors[p.player_index]
+		var player_color: Color = Globals.player_colors[p.player_index] if (p.player_index >= 0 and p.player_index < Globals.player_colors.size()) else Color.WHITE
 		var circle := Panel.new()
 		circle.custom_minimum_size = Vector2(36, 36)
 		circle.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		var style := StyleBoxFlat.new()
 		style.bg_color = player_color
 		style.set_corner_radius_all(18)
-		style.corner_detail = 16
 		style.border_color = Color.BLACK
 		style.set_border_width_all(3)
-		style.anti_aliasing = true
 		circle.add_theme_stylebox_override("panel", style)
 		replay_skip_container.add_child(circle)
 
@@ -1050,13 +1120,6 @@ func update_replay_skip_ui() -> void:
 func stop_replay() -> void:
 	is_replay = false
 	replay_skipped_devices.clear()
-	for p in get_tree().get_nodes_in_group("pucks"):
-		if "replay_possessed" in p:
-			p.replay_possessed = false
-	for s in get_tree().get_nodes_in_group("skaters"):
-		if s is Skater:
-			s.replay_grab_target = null
-			s.apply_active_appearance()
 	if replay_label:
 		replay_label.queue_free()
 		replay_label = null
@@ -1068,111 +1131,71 @@ func stop_replay() -> void:
 
 func _physics_process(_delta: float) -> void:
 	if not is_replay:
-		var frame_data = {}
-
-		var skaters = get_tree().get_nodes_in_group("skaters")
-		var referees = get_tree().get_nodes_in_group("referees")
-		var all_skaters = skaters + referees
-		for s in all_skaters:
-			var sprite = s.get_node_or_null("Sprite")
-			if sprite:
-				var entry = {
+		var frame_data: Dictionary = {}
+		for s in get_tree().get_nodes_in_group("skaters") + get_tree().get_nodes_in_group("referees"):
+			if s is Node3D:
+				var entry := {
 					"type": "skater",
-					"position": s.global_position,
-					"rotation": s.rotation,
-					"z_index": s.z_index,
-					"texture": sprite.texture,
-					"sprite_pos": sprite.position,
-					"region_rect": sprite.region_rect,
-					"flip_h": sprite.flip_h,
-					"modulate": sprite.modulate
+					"pos": s.global_position,
+					"yaw": s.visual_yaw if "visual_yaw" in s else 0.0,
+					"visible": s.visible,
 				}
-				if s is Skater:
-					entry["anim_name"] = s.current_anim_name
-					var grabbed: Skater = s.get_grabbed_skater()
-					entry["grabbed_id"] = grabbed.get_instance_id() if grabbed else 0
-					if sprite.material is ShaderMaterial:
-						var mat: ShaderMaterial = sprite.material
-						entry["draw_logo"] = mat.get_shader_parameter("draw_logo")
-						entry["draw_number"] = mat.get_shader_parameter("draw_number")
-						entry["logo_pos"] = mat.get_shader_parameter("logo_pos")
-						entry["logo_offset_x"] = mat.get_shader_parameter("logo_offset_x")
-						entry["overlay_rotation"] = mat.get_shader_parameter("overlay_rotation")
-						entry["overlay_flip_x"] = mat.get_shader_parameter("overlay_flip_x")
-						entry["replace_skin"] = mat.get_shader_parameter("replace_skin")
-						entry["replace_nose"] = mat.get_shader_parameter("replace_nose")
-						entry["replace_eye"] = mat.get_shader_parameter("replace_eye")
-						entry["number_tex"] = mat.get_shader_parameter("number_tex")
+				if s is Skater and s.stick:
+					entry["stick_angle"] = s.stick.current_angle
+					entry["stick_reach"] = s.stick.current_reach
+					entry["stick_loft"] = s.stick.current_loft
 				frame_data[s.get_instance_id()] = entry
 
-		var pucks = get_tree().get_nodes_in_group("pucks")
-		for p in pucks:
-			frame_data[p.get_instance_id()] = {
-				"type": "puck",
-				"position": p.global_position,
-				"rotation": p.rotation,
-				"visible": p.visible,
-				"possessed": p.posessor != null
-			}
+		for child in get_children():
+			if child is Goalie:
+				frame_data[child.get_instance_id()] = {
+					"type": "goalie",
+					"pos": child.global_position,
+					"visible": child.visible,
+				}
+
+		for p in get_tree().get_nodes_in_group("pucks"):
+			if p is Puck:
+				frame_data[p.get_instance_id()] = {
+					"type": "puck",
+					"pos": p.global_position,
+					"rot": p.rotation,
+					"visible": p.visible,
+				}
 
 		replay_buffer.append(frame_data)
-		if replay_buffer.size() > 600:
+		if replay_buffer.size() > 480:
 			replay_buffer.pop_front()
 	else:
 		if replay_buffer.size() > 0:
-			var frame_data = replay_buffer[replay_index]
+			var frame_data: Dictionary = replay_buffer[replay_index]
 			for id in frame_data:
 				var node = instance_from_id(id)
-				if node:
-					var data = frame_data[id]
-					if data["type"] == "skater":
-						node.global_position = data["position"]
-						node.rotation = data["rotation"]
-						node.z_index = data["z_index"]
-						var sprite = node.get_node_or_null("Sprite")
-						if sprite:
-							sprite.texture = data["texture"]
-							sprite.position = data["sprite_pos"]
-							sprite.region_rect = data["region_rect"]
-							sprite.flip_h = data["flip_h"]
-							sprite.modulate = data["modulate"]
-							if node is Skater:
-								node.current_anim_name = data.get("anim_name", "Skate Left")
-								var grabbed_id: int = data.get("grabbed_id", 0)
-								var grab_target = instance_from_id(grabbed_id) if grabbed_id != 0 else null
-								if grab_target != null and is_instance_valid(grab_target) and grab_target is Skater:
-									node.replay_grab_target = grab_target
-								else:
-									node.replay_grab_target = null
-								if sprite.material is ShaderMaterial:
-									var mat: ShaderMaterial = sprite.material
-									mat.set("shader_parameter/draw_logo", data.get("draw_logo", false))
-									mat.set("shader_parameter/draw_number", data.get("draw_number", false))
-									mat.set("shader_parameter/logo_pos", data.get("logo_pos", Vector2.ZERO))
-									mat.set("shader_parameter/logo_offset_x", data.get("logo_offset_x", 0.0))
-									mat.set("shader_parameter/overlay_rotation", data.get("overlay_rotation", 0.0))
-									mat.set("shader_parameter/overlay_flip_x", data.get("overlay_flip_x", false))
-									if data.has("replace_skin"):
-										mat.set("shader_parameter/replace_skin", data["replace_skin"])
-									if data.has("replace_nose"):
-										mat.set("shader_parameter/replace_nose", data["replace_nose"])
-									if data.has("replace_eye"):
-										mat.set("shader_parameter/replace_eye", data["replace_eye"])
-									if data.has("number_tex"):
-										mat.set("shader_parameter/number_tex", data["number_tex"])
-					elif data["type"] == "puck":
-						if node.posessor:
-							node.posessor.puck = null
-						node.posessor = null
-						node.replay_possessed = data.get("possessed", false)
-						node.global_position = data["position"]
-						node.rotation = data["rotation"]
-						node.visible = data["visible"]
+				if node == null or not is_instance_valid(node):
+					continue
+				var data: Dictionary = frame_data[id]
+				if data["type"] == "skater":
+					node.global_position = data["pos"]
+					node.visible = data["visible"]
+					if "visual" in node and node.visual:
+						node.visual.rotation.y = data["yaw"]
+					if node is Skater and node.stick and data.has("stick_angle"):
+						node.stick.current_angle = data["stick_angle"]
+						node.stick.current_reach = data["stick_reach"]
+						node.stick.current_loft = data["stick_loft"]
+						node.stick._update_visual_and_body(true)
+				elif data["type"] == "goalie":
+					node.global_position = data["pos"]
+					node.visible = data["visible"]
+				elif data["type"] == "puck":
+					node.global_position = data["pos"]
+					node.rotation = data["rot"]
+					node.visible = data["visible"]
 
-			replay_index += 1
-			if replay_index >= replay_buffer.size():
-				replay_index = 0
+			replay_index = (replay_index + 1) % replay_buffer.size()
 
+
+# --- HUD Setup ---
 
 func setup_ui() -> void:
 	ui_layer = CanvasLayer.new()
@@ -1182,38 +1205,58 @@ func setup_ui() -> void:
 	score_label.text = "0 - 0"
 	score_label.set_anchors_preset(Control.PRESET_TOP_WIDE)
 	score_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	score_label.add_theme_font_size_override("font_size", 48)
 	score_label.label_settings = LabelSettings.new()
 	score_label.label_settings.outline_size = 6
-	score_label.label_settings.font_size = 64
+	score_label.label_settings.font_size = 56
 	score_label.label_settings.outline_color = Color.BLACK
 	ui_layer.add_child(score_label)
 
 	period_label = Label.new()
 	period_label.text = "Period 1"
 	period_label.set_anchors_preset(Control.PRESET_TOP_LEFT)
-	period_label.add_theme_font_size_override("font_size", 32)
 	period_label.position = Vector2(20, 20)
 	period_label.label_settings = LabelSettings.new()
-	period_label.label_settings.outline_size = 6
-	period_label.label_settings.font_size = 32
+	period_label.label_settings.outline_size = 5
+	period_label.label_settings.font_size = 30
 	period_label.label_settings.outline_color = Color.BLACK
 	ui_layer.add_child(period_label)
 
 	timer_label = Label.new()
 	timer_label.text = "2:00"
 	timer_label.set_anchors_preset(Control.PRESET_TOP_RIGHT)
-	timer_label.add_theme_font_size_override("font_size", 32)
 	timer_label.label_settings = period_label.label_settings
 	timer_label.position = Vector2(-20, 20)
 	timer_label.grow_horizontal = Control.GROW_DIRECTION_BEGIN
 	ui_layer.add_child(timer_label)
 
-	# Power Play / Delayed Penalty / Momentum Pill under scoreboard
+	# Off-screen puck direction badge
+	puck_pointer_label = Label.new()
+	puck_pointer_label.visible = false
+	puck_pointer_label.label_settings = LabelSettings.new()
+	puck_pointer_label.label_settings.font_size = 18
+	puck_pointer_label.label_settings.font_color = Color(1.0, 0.88, 0.25)
+	puck_pointer_label.label_settings.outline_size = 4
+	puck_pointer_label.label_settings.outline_color = Color.BLACK
+	ui_layer.add_child(puck_pointer_label)
+
+	# Compact bottom-left controls hint
+	hud_hint_label = Label.new()
+	hud_hint_label.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
+	hud_hint_label.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	hud_hint_label.position = Vector2(18, -32)
+	hud_hint_label.label_settings = LabelSettings.new()
+	hud_hint_label.label_settings.font_size = 15
+	hud_hint_label.label_settings.font_color = Color(0.88, 0.94, 1.0, 0.88)
+	hud_hint_label.label_settings.outline_size = 3
+	hud_hint_label.label_settings.outline_color = Color.BLACK
+	ui_layer.add_child(hud_hint_label)
+	_update_hud_hint()
+
+	# Power Play / Delayed Penalty Pill
 	pp_panel = PanelContainer.new()
 	pp_panel.set_anchors_preset(Control.PRESET_CENTER_TOP)
 	pp_panel.grow_horizontal = Control.GROW_DIRECTION_BOTH
-	pp_panel.position = Vector2(0, 76)
+	pp_panel.position = Vector2(0, 70)
 	pp_panel.visible = false
 	pp_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var pp_style := StyleBoxFlat.new()
@@ -1230,14 +1273,14 @@ func setup_ui() -> void:
 
 	pp_label = Label.new()
 	pp_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	pp_label.add_theme_font_size_override("font_size", 22)
+	pp_label.add_theme_font_size_override("font_size", 20)
 	pp_panel.add_child(pp_label)
 
 	# Shootout Scoreboard Panel
 	shootout_panel = PanelContainer.new()
 	shootout_panel.set_anchors_preset(Control.PRESET_CENTER_TOP)
 	shootout_panel.grow_horizontal = Control.GROW_DIRECTION_BOTH
-	shootout_panel.position = Vector2(0, 76)
+	shootout_panel.position = Vector2(0, 70)
 	shootout_panel.visible = false
 	shootout_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var so_style := StyleBoxFlat.new()
@@ -1261,7 +1304,7 @@ func setup_ui() -> void:
 	toast_panel = PanelContainer.new()
 	toast_panel.set_anchors_preset(Control.PRESET_CENTER_TOP)
 	toast_panel.grow_horizontal = Control.GROW_DIRECTION_BOTH
-	toast_panel.position = Vector2(0, 126)
+	toast_panel.position = Vector2(0, 118)
 	toast_panel.visible = false
 	toast_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var t_style := StyleBoxFlat.new()
@@ -1286,7 +1329,7 @@ func setup_ui() -> void:
 	goal_banner_panel.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
 	goal_banner_panel.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	goal_banner_panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
-	goal_banner_panel.position = Vector2(0, -24)
+	goal_banner_panel.position = Vector2(0, -48)
 	goal_banner_panel.visible = false
 	goal_banner_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var gb_style := StyleBoxFlat.new()
@@ -1324,6 +1367,13 @@ func setup_ui() -> void:
 	goal_banner_sub.add_theme_constant_override("separation", 0)
 	goal_banner_sub.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	gb_vbox.add_child(goal_banner_sub)
+
+
+func _update_hud_hint() -> void:
+	if hud_hint_label == null:
+		return
+	var cam_names := ["3rd-Person Follow", "Puck Lock", "Broadcast 3D"]
+	hud_hint_label.text = "WASD/L-Stick: Skate  |  Mouse/R-Stick: Stick Angle & Shoot/Pass  |  LMB/Space/RT: Loft Blade  |  RMB: Orbit  |  C: %s" % cam_names[int(camera_mode)]
 
 
 func show_banner(text: String, accent_color: Color = Color.GOLD, duration: float = 2.5) -> void:
@@ -1376,7 +1426,7 @@ func _update_power_play_hud() -> void:
 	var away_active: int = 0
 	var home_min_pen: float = INF
 	var away_min_pen: float = INF
-	var boost_team: int = -1 # 0=home, 1=away
+	var boost_team: int = -1
 	var boost_max: float = 0.0
 
 	for s in get_tree().get_nodes_in_group("skaters"):
@@ -1428,6 +1478,8 @@ func _update_power_play_hud() -> void:
 
 
 func update_ui() -> void:
+	if score_label == null:
+		return
 	score_label.text = "%d - %d" % [home_score, away_score]
 	if shootout_active:
 		period_label.text = "SHOOTOUT"
@@ -1437,43 +1489,40 @@ func update_ui() -> void:
 		timer_label.text = "MITES"
 	elif current_period == 4:
 		period_label.text = "OT (3v3)" if ot_is_3v3 else "OT"
-		var mins = int(time_remaining / 60)
-		var secs = int(time_remaining) % 60
-		timer_label.text = "%d:%02d" % [mins, secs]
+		timer_label.text = "%d:%02d" % [int(time_remaining / 60.0), int(time_remaining) % 60]
 	elif current_period > 4:
 		period_label.text = "OT %d" % (current_period - 3)
-		var mins = int(time_remaining / 60)
-		var secs = int(time_remaining) % 60
-		timer_label.text = "%d:%02d" % [mins, secs]
+		timer_label.text = "%d:%02d" % [int(time_remaining / 60.0), int(time_remaining) % 60]
 	else:
 		period_label.text = "Period %d" % current_period
-		var mins = int(time_remaining / 60)
-		var secs = int(time_remaining) % 60
-		timer_label.text = "%d:%02d" % [mins, secs]
-
+		timer_label.text = "%d:%02d" % [int(time_remaining / 60.0), int(time_remaining) % 60]
 	_update_power_play_hud()
 
 
 func goal_scored(goal_name: String, scorer: String = "", assister: String = "", scorer_info: Dictionary = {}, assist_info: Dictionary = {}) -> void:
-	if anim_manager.current_phase != AnimationManager.Phase.PLAYING:
+	if anim_manager != null and anim_manager.current_phase != AnimationManager.Phase.PLAYING:
 		return
 	var scoring_team_is_home: bool = (goal_name == "AwayGoal")
 	if goal_name == "HomeGoal":
 		away_score += 1
-		Globals.play_sound_at("GoalAway", global_position, false)
+		Globals.play_sound_at("GoalAway", Vector3.ZERO, false)
 	elif goal_name == "AwayGoal":
 		home_score += 1
-		Globals.play_sound_at("GoalHome", global_position, false)
+		Globals.play_sound_at("GoalHome", Vector3.ZERO, false)
+
+	# Crowd jumps up and cheers!
+	var crowd := get_node_or_null("Crowd3D")
+	if crowd:
+		for f in crowd.get_children():
+			if f is Fan and not f.missing:
+				f.stand(220)
 
 	var banner_tag: String = ""
-
-	# Check if scored during a delayed penalty (cancels the pending penalty!)
 	if delayed_penalty_offender != null and is_instance_valid(delayed_penalty_offender):
 		if delayed_penalty_offender.home_team != scoring_team_is_home:
 			banner_tag = "DELAYED PENALTY GOAL!"
 		cancel_delayed_penalty()
 
-	# Check Power Play Goal -> release earliest minor penalty on defending team
 	var score_active: int = 0
 	var def_active: int = 0
 	for s in get_tree().get_nodes_in_group("skaters"):
@@ -1490,9 +1539,7 @@ func goal_scored(goal_name: String, scorer: String = "", assister: String = "", 
 		banner_tag = "OVERTIME WINNER!"
 
 	if scorer != "":
-		if not Globals.scorer_stats.has(scorer):
-			Globals.scorer_stats[scorer] = 0
-		Globals.scorer_stats[scorer] += 1
+		Globals.scorer_stats[scorer] = int(Globals.scorer_stats.get(scorer, 0)) + 1
 	if not scorer_info.is_empty():
 		Globals.record_skater_stat(
 			int(scorer_info.get("team_index", -1)),
@@ -1502,11 +1549,8 @@ func goal_scored(goal_name: String, scorer: String = "", assister: String = "", 
 			"goals",
 			1
 		)
-
 	if assister != "":
-		if not Globals.assist_stats.has(assister):
-			Globals.assist_stats[assister] = 0
-		Globals.assist_stats[assister] += 1
+		Globals.assist_stats[assister] = int(Globals.assist_stats.get(assister, 0)) + 1
 	if not assist_info.is_empty():
 		Globals.record_skater_stat(
 			int(assist_info.get("team_index", -1)),
@@ -1522,9 +1566,7 @@ func goal_scored(goal_name: String, scorer: String = "", assister: String = "", 
 		period_str = "OT"
 	elif current_period > 4:
 		period_str = "OT%d" % (current_period - 3)
-	var mins: int = int(time_remaining / 60)
-	var secs: int = int(time_remaining) % 60
-	var clock_str: String = "%d:%02d" % [mins, secs]
+	var clock_str: String = "%d:%02d" % [int(time_remaining / 60.0), int(time_remaining) % 60]
 	Globals.record_goal({
 		"team_home": scoring_team_is_home,
 		"team_index": Globals.home_team_index if scoring_team_is_home else Globals.away_team_index,
@@ -1537,5 +1579,4 @@ func goal_scored(goal_name: String, scorer: String = "", assister: String = "", 
 		"home_score": home_score,
 		"away_score": away_score,
 	})
-
 	show_goal_banner(scoring_team_is_home, scorer_info, assist_info, banner_tag)

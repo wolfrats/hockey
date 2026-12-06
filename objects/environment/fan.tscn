@@ -1,36 +1,6 @@
-[gd_scene format=3 uid="uid://46tfd5ah3rh6"]
+[gd_scene format=3 uid="uid://fan3dscene001"]
 
-[ext_resource type="Script" uid="uid://bnc3abbpdw88s" path="res://objects/environment/fan.gd" id="1_vd4dr"]
-[ext_resource type="Texture2D" uid="uid://bo6n76ecflqj6" path="res://sprites/fan/Chair.png" id="2_kx8ux"]
-[ext_resource type="Shader" uid="uid://c4wrpw8sx7x33" path="res://shaders/recolor.gdshader" id="3_kx8ux"]
-[ext_resource type="Texture2D" uid="uid://daij1sr385wyh" path="res://sprites/fan/Sit-M.png" id="3_vd4dr"]
+[ext_resource type="Script" uid="uid://bnc3abbpdw88s" path="res://objects/environment/fan.gd" id="1_fan"]
 
-[sub_resource type="ShaderMaterial" id="ShaderMaterial_vd4dr"]
-shader = ExtResource("3_kx8ux")
-shader_parameter/original_0 = Vector4(0, 0, 0, 0)
-shader_parameter/original_1 = Vector4(0, 0, 0, 0)
-shader_parameter/original_2 = Vector4(0, 0, 0, 0)
-shader_parameter/original_3 = Vector4(0, 0, 0, 0)
-shader_parameter/original_4 = Vector4(0, 0, 0, 0)
-shader_parameter/original_5 = Vector4(0, 0, 0, 0)
-shader_parameter/original_6 = Vector4(0, 0, 0, 0)
-shader_parameter/replace_0 = Vector4(0, 0, 0, 0)
-shader_parameter/replace_1 = Vector4(0, 0, 0, 0)
-shader_parameter/replace_2 = Vector4(0, 0, 0, 0)
-shader_parameter/replace_3 = Vector4(0, 0, 0, 0)
-shader_parameter/replace_4 = Vector4(0, 0, 0, 0)
-shader_parameter/replace_5 = Vector4(0, 0, 0, 0)
-shader_parameter/replace_6 = Vector4(0, 0, 0, 0)
-
-[node name="Fan" type="Node2D" unique_id=870400134]
-z_index = -4
-script = ExtResource("1_vd4dr")
-
-[node name="Chair" type="Sprite2D" parent="." unique_id=996727030]
-texture = ExtResource("2_kx8ux")
-
-[node name="Person" type="Sprite2D" parent="." unique_id=331214540]
-texture_filter = 1
-material = SubResource("ShaderMaterial_vd4dr")
-position = Vector2(0, 1)
-texture = ExtResource("3_vd4dr")
+[node name="Fan" type="Node3D"]
+script = ExtResource("1_fan")
