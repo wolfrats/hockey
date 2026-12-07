@@ -30,20 +30,47 @@ func _physics_process(_delta: float) -> void:
 		return
 	global_position = global_position.lerp(skater.global_position, 0.1)
 
+func _get_best_target_puck(cur_skater: Skater) -> Puck:
+	if cur_skater.puck != null and is_instance_valid(cur_skater.puck):
+		return cur_skater.puck
+	var pucks = cur_skater.get_tree().get_nodes_in_group("pucks")
+	var best_unowned: Puck = null
+	var best_unowned_dist: float = INF
+	var best_any: Puck = null
+	var best_any_dist: float = INF
+	for node in pucks:
+		if not (node is Puck) or not node.visible:
+			continue
+		var d: float = cur_skater.global_position.distance_squared_to(node.global_position)
+		if d < best_any_dist:
+			best_any_dist = d
+			best_any = node
+		var teammate_has_it: bool = (node.posessor != null and node.posessor is Skater and node.posessor.home_team == cur_skater.home_team)
+		if not teammate_has_it and d < best_unowned_dist:
+			best_unowned_dist = d
+			best_unowned = node
+	return best_unowned if best_unowned != null else best_any
+
 func is_delegated_chaser() -> bool:
 	if not puck:
 		return false
 	var nodes = skater.get_tree().get_nodes_in_group("skaters")
-	var closest_teammate = null
-	var min_distance: float = INF
+	var active_teammates: Array[Skater] = []
 	for node in nodes:
 		if node is Skater and node.home_team == skater.home_team and not node.is_out_of_play():
-			var idx = node.get_index()
-			if idx in [1, 2, 3] or (Globals.manager != null and Globals.manager.is_overtime_3v3()):
-				var distance = node.global_position.distance_squared_to(puck.global_position)
-				if distance < min_distance:
-					min_distance = distance
-					closest_teammate = node
+			active_teammates.append(node)
+	var allow_all_indices: bool = active_teammates.size() <= 3 or (Globals.manager != null and (Globals.manager.is_overtime_3v3() or Globals.manager.get_skaters_per_team() <= 3))
+	var closest_teammate: Skater = null
+	var min_distance: float = INF
+	for node in active_teammates:
+		if node.puck != null and node.puck != puck:
+			continue
+		var idx = node.get_index()
+		if allow_all_indices or idx in [1, 2, 3]:
+			var distance = node.global_position.distance_squared_to(puck.global_position)
+			if distance < min_distance:
+				min_distance = distance
+				closest_teammate = node
 	return closest_teammate == skater
 
 func get_most_forward_teammate() -> Node2D:
@@ -108,7 +135,7 @@ func handle(_delta: float, curSkater) -> void:
 			skater.impulse(0.0, 0.0)
 			return
 		var so_attack_x: float = 1710.0 if skater.home_team else 301.0
-		puck = Globals.get_closest_node(curSkater.global_position, "pucks") as Puck
+		puck = _get_best_target_puck(curSkater)
 		var so_has_puck: bool = (puck != null and puck.posessor == curSkater)
 		if so_has_puck:
 			if is_charging:
@@ -174,8 +201,8 @@ func handle(_delta: float, curSkater) -> void:
 	var defend_x = 301.0 if skater.home_team else 1710.0
 	var attack_x = 1710.0 if skater.home_team else 301.0
 
-	puck = Globals.get_closest_node(curSkater.global_position, "pucks") as Puck
-	var has_puck = (puck and puck.posessor == curSkater)
+	puck = _get_best_target_puck(curSkater)
+	var has_puck = (puck != null and puck.posessor == curSkater)
 
 	var target_pos = curSkater.global_position
 	var index = curSkater.get_index()
@@ -223,7 +250,9 @@ func handle(_delta: float, curSkater) -> void:
 				is_charging = false
 				curSkater.charging = false
 		elif abs(curSkater.global_position.x - attack_x) < target_distance:
-			if randf() > 0.05 and index != 0:
+			var has_teammate: bool = get_most_forward_teammate() != null
+			var allow_shoot: bool = (not has_teammate) or (index != 0) or (Globals.manager != null and Globals.manager.get_skaters_per_team() <= 3)
+			if allow_shoot and (not has_teammate or randf() > 0.05):
 				var target_y = 509.0
 				var manager = curSkater.get_parent().get_parent()
 				var target_goalie = null

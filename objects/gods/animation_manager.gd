@@ -335,8 +335,18 @@ func set_phase(new_phase: Phase) -> void:
 					else:
 						faceoff_pos = Vector2(1420, 720)
 
+			var puck_nodes: Array = []
 			for p in pucks:
-				p.home(faceoff_pos)
+				if p is Puck:
+					puck_nodes.append(p)
+			var puck_spacing: float = 48.0
+			for pi in range(puck_nodes.size()):
+				var p: Puck = puck_nodes[pi]
+				var p_offset := Vector2.ZERO
+				if puck_nodes.size() > 1:
+					var centered_idx: float = float(pi) - float(puck_nodes.size() - 1) * 0.5
+					p_offset = Vector2(0.0, centered_idx * puck_spacing)
+				p.home(faceoff_pos + p_offset)
 				p.visible = true
 				p.freeze = true
 				if "colidable" in p:
@@ -364,8 +374,8 @@ func set_phase(new_phase: Phase) -> void:
 				if i == 0:
 					s.initial_position = faceoff_pos + Vector2(-60, 0)
 				else:
-					var num_arc = max(1, home_skaters.size() - 1)
-					var angle = PI / 2.0 + PI * (float(i - 1) / max(1, num_arc - 1))
+					var num_arc = home_skaters.size() - 1
+					var angle: float = PI if num_arc == 1 else (PI * 0.6 + PI * 0.8 * (float(i - 1) / float(num_arc - 1)))
 					s.initial_position = faceoff_pos + Vector2(cos(angle) * radius, sin(angle) * radius)
 				s.puck = null
 				if "statbook" in s and s.statbook != null:
@@ -378,8 +388,8 @@ func set_phase(new_phase: Phase) -> void:
 				if i == 0:
 					s.initial_position = faceoff_pos + Vector2(60, 0)
 				else:
-					var num_arc = max(1, away_skaters.size() - 1)
-					var angle = -PI / 2.0 + PI * (float(i - 1) / max(1, num_arc - 1))
+					var num_arc = away_skaters.size() - 1
+					var angle: float = 0.0 if num_arc == 1 else (-PI * 0.4 + PI * 0.8 * (float(i - 1) / float(num_arc - 1)))
 					s.initial_position = faceoff_pos + Vector2(cos(angle) * radius, sin(angle) * radius)
 				s.puck = null
 				if "statbook" in s and s.statbook != null:
@@ -422,6 +432,10 @@ func set_phase(new_phase: Phase) -> void:
 			phase_timer = 2.5
 			if manager and manager.has_method("cancel_delayed_penalty"):
 				manager.cancel_delayed_penalty()
+			if manager:
+				for child in manager.get_children():
+					if child is Goalie and child.pulled:
+						child.return_to_net()
 			for s in skaters:
 				if "anim_state" in s:
 					if s.is_out_of_play():

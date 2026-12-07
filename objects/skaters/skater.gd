@@ -633,7 +633,10 @@ func _physics_process(delta: float) -> void:
 		var faceoff_pos = Vector2(1005.5, 509)
 		var pucks = get_tree().get_nodes_in_group("pucks")
 		if pucks.size() > 0:
-			faceoff_pos = pucks[0].global_position
+			var sum_pos := Vector2.ZERO
+			for pk in pucks:
+				sum_pos += pk.global_position
+			faceoff_pos = sum_pos / float(pucks.size())
 
 		if in_faceoff_phase and global_position.distance_to(faceoff_pos) < 150:
 			var tried_faceoff = false
@@ -669,6 +672,15 @@ func _physics_process(delta: float) -> void:
 						p.posessor = self
 						self.puck = p
 						shoot(shoot_dir, 0.5)
+
+						# Nudge any extra pucks loose on multi-puck faceoffs
+						for pi in range(1, pucks.size()):
+							var extra_p = pucks[pi]
+							if extra_p is Puck:
+								extra_p.needs_reset = false
+								extra_p.freeze = false
+								var opp_dir := Vector2(-backward_dir.x, randf_range(-0.6, 0.6)).normalized()
+								extra_p.apply_impulse(opp_dir * 75.0)
 
 						# Change phase to PLAYING
 						if Globals.manager and "anim_manager" in Globals.manager and Globals.manager.anim_manager:

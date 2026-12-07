@@ -788,11 +788,19 @@ func _enter_outro() -> void:
 		callout_label.text = "KO!" if (state_a.hp <= 0.0 or state_b.hp <= 0.0) else "DECISION!"
 	if winner is Skater:
 		var win_team: String = StatBook.TEAMS[winner.get_team_index()]["name"]
+		var can_box_a: bool = not (fighter_a is Skater) or manager == null or manager.count_active_skaters(fighter_a.home_team) > 1
+		var can_box_b: bool = not (fighter_b is Skater) or manager == null or manager.count_active_skaters(fighter_b.home_team) > 1
 		if hint_label:
 			if is_ref_fight:
-				hint_label.text = "%s earn a 15s MOMENTUM BOOST! %s gets 30s in the box." % [win_team, winner.get_skater_display()]
+				if can_box_a and can_box_b:
+					hint_label.text = "%s earn a 15s MOMENTUM BOOST! %s gets 30s in the box." % [win_team, winner.get_skater_display()]
+				else:
+					hint_label.text = "%s earn a 15s MOMENTUM BOOST!" % win_team
 			else:
-				hint_label.text = "%s earn a 15s MOMENTUM BOOST! Both fighters get 20s in the box." % win_team
+				if can_box_a and can_box_b:
+					hint_label.text = "%s earn a 15s MOMENTUM BOOST! Both fighters get 20s in the box." % win_team
+				else:
+					hint_label.text = "%s earn a 15s MOMENTUM BOOST!" % win_team
 
 		# Grant morale boost to winner's team
 		for s in get_tree().get_nodes_in_group("skaters"):
@@ -802,7 +810,11 @@ func _enter_outro() -> void:
 			manager.show_banner("MOMENTUM BOOST! %s" % win_team, winner.get_jersey_color(), 3.0)
 	else:
 		if hint_label:
-			hint_label.text = "Don't mess with the stripes! %s gets 30s in the box." % loser.get_skater_display()
+			var can_box_loser: bool = not (loser is Skater) or manager == null or manager.count_active_skaters(loser.home_team) > 1
+			if can_box_loser:
+				hint_label.text = "Don't mess with the stripes! %s gets 30s in the box." % loser.get_skater_display()
+			else:
+				hint_label.text = "Don't mess with the stripes!"
 		if manager:
 			manager.show_banner("THE REFEREE WINS THE BRAWL!", Color(0.95, 0.95, 1.0), 3.0)
 
@@ -856,9 +868,11 @@ func _finish_fight() -> void:
 
 	var penalty_duration: float = 30.0 if is_ref_fight else 20.0
 	if fighter_a != null and is_instance_valid(fighter_a) and fighter_a is Skater:
-		fighter_a.penalty(penalty_duration, true)
+		if manager == null or manager.count_active_skaters(fighter_a.home_team) > 1:
+			fighter_a.penalty(penalty_duration, true)
 	if fighter_b != null and is_instance_valid(fighter_b) and fighter_b is Skater:
-		fighter_b.penalty(penalty_duration, true)
+		if manager == null or manager.count_active_skaters(fighter_b.home_team) > 1:
+			fighter_b.penalty(penalty_duration, true)
 
 	fighter_a = null
 	fighter_b = null

@@ -22,6 +22,13 @@ func _ready() -> void:
 		suffix = " (OT)"
 	elif Globals.match_ended_in == "SO":
 		suffix = " (SO %d-%d)" % [Globals.match_shootout_home, Globals.match_shootout_away]
+	elif Globals.match_ended_in == "SHOOTOUT":
+		suffix = " (Shootout)"
+	var active_mode: int = Globals.get_active_game_mode()
+	if not Season.season_on and active_mode != Globals.GameMode.STANDARD_5V5 and active_mode != Globals.GameMode.SHOOTOUT_ONLY:
+		var mode_name: String = str(Globals.get_game_mode_info(active_mode).get("name", ""))
+		if mode_name != "":
+			suffix += "  [%s]" % mode_name
 	score_label.text = "%s %d - %d %s%s" % [home_name, Globals.match_home_score, Globals.match_away_score, away_name, suffix]
 
 	# Widen scroll container slightly so named box scores fit nicely
@@ -39,32 +46,54 @@ func _ready() -> void:
 			if not all_players.has(p):
 				all_players.append(p)
 
-	if all_players.size() == 0 and Globals.skater_match_stats.is_empty() and Globals.match_goals.is_empty():
+	if all_players.size() == 0 and Globals.skater_match_stats.is_empty() and Globals.match_goals.is_empty() and Globals.match_shootout_log.is_empty():
 		var empty_label = Label.new()
 		empty_label.text = "No stats recorded."
 		empty_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		stats_container.add_child(empty_label)
 		return
 
-	var g_hdr := Label.new()
-	g_hdr.text = "-- Scoring Summary --"
-	g_hdr.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	g_hdr.add_theme_color_override("font_color", Color(1.0, 0.9, 0.25))
-	stats_container.add_child(g_hdr)
+	if Globals.match_ended_in != "SHOOTOUT" or not Globals.match_goals.is_empty():
+		var g_hdr := Label.new()
+		g_hdr.text = "-- Scoring Summary --"
+		g_hdr.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		g_hdr.add_theme_color_override("font_color", Color(1.0, 0.9, 0.25))
+		stats_container.add_child(g_hdr)
 
-	if Globals.match_goals.is_empty():
-		var no_goals_lbl := Label.new()
-		no_goals_lbl.text = "No goals scored."
-		no_goals_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		no_goals_lbl.add_theme_color_override("font_color", Color(0.75, 0.78, 0.85))
-		stats_container.add_child(no_goals_lbl)
-	else:
-		var goals_vbox := VBoxContainer.new()
-		goals_vbox.add_theme_constant_override("separation", 8)
-		goals_vbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		stats_container.add_child(goals_vbox)
-		for goal_data in Globals.match_goals:
-			goals_vbox.add_child(Globals.create_goal_summary_card(goal_data))
+		if Globals.match_goals.is_empty():
+			var no_goals_lbl := Label.new()
+			no_goals_lbl.text = "No goals scored."
+			no_goals_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+			no_goals_lbl.add_theme_color_override("font_color", Color(0.75, 0.78, 0.85))
+			stats_container.add_child(no_goals_lbl)
+		else:
+			var goals_vbox := VBoxContainer.new()
+			goals_vbox.add_theme_constant_override("separation", 8)
+			goals_vbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			stats_container.add_child(goals_vbox)
+			for goal_data in Globals.match_goals:
+				goals_vbox.add_child(Globals.create_goal_summary_card(goal_data))
+
+	if not Globals.match_shootout_log.is_empty():
+		var so_hdr := Label.new()
+		so_hdr.text = ("\n" if Globals.match_ended_in != "SHOOTOUT" else "") + "-- Shootout Summary --"
+		so_hdr.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		so_hdr.add_theme_color_override("font_color", Color(1.0, 0.88, 0.35))
+		stats_container.add_child(so_hdr)
+
+		for attempt in Globals.match_shootout_log:
+			var rd: int = int(attempt.get("round", 1))
+			var tid: int = int(attempt.get("team_index", -1))
+			var tname: String = StatBook.TEAMS[tid]["name"] if (tid >= 0 and tid < StatBook.TEAMS.size()) else "Team"
+			var shooter: String = str(attempt.get("shooter_display", "Shooter"))
+			var scored: bool = bool(attempt.get("scored", false))
+			var saved: bool = bool(attempt.get("saved", false))
+			var outcome: String = "GOAL" if scored else ("SAVED" if saved else "MISS")
+			var lbl := Label.new()
+			lbl.text = "Rd %d  |  %s (%s) — %s" % [rd, shooter, tname, outcome]
+			lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+			lbl.add_theme_color_override("font_color", Color(0.45, 0.95, 0.55) if scored else Color(0.85, 0.75, 0.75))
+			stats_container.add_child(lbl)
 
 	if all_players.size() > 0:
 		var p_hdr := Label.new()

@@ -197,7 +197,8 @@ func _refresh_goalie_button() -> void:
 	if manager == null:
 		return
 	var is_pulled: bool = manager.is_human_goalie_pulled()
-	goalie_btn.text = "Return Goalie to Net" if is_pulled else "Pull Goalie (6v5)"
+	var n: int = manager.get_skaters_per_team()
+	goalie_btn.text = "Return Goalie to Net" if is_pulled else "Pull Goalie (%dv%d)" % [n + 1, n]
 
 func _on_toggle_goalie_pressed() -> void:
 	if manager == null:

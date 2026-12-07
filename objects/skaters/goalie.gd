@@ -147,7 +147,18 @@ func _physics_process(delta: float) -> void:
 	if ghost:
 		ghost.handle(delta, self)
 	else:
-		var puck_node = Globals.get_closest_node(global_position, "pucks")
+		var puck_node: Puck = null
+		var best_score: float = INF
+		var net_dir_x: float = -1.0 if home_team else 1.0
+		for p in get_tree().get_nodes_in_group("pucks"):
+			if not (p is Puck) or not p.visible:
+				continue
+			var d: float = global_position.distance_to(p.global_position)
+			var approaching: float = maxf(0.0, p.linear_velocity.x * net_dir_x)
+			var score: float = d - approaching * 0.22
+			if score < best_score:
+				best_score = score
+				puck_node = p
 		if puck_node:
 			var target_y = clamp(puck_node.global_position.y + OFFSET, min_y, max_y)
 			var difficulty = Globals.home_ai_difficulty if home_team else Globals.away_ai_difficulty

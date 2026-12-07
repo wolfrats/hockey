@@ -26,19 +26,27 @@ const TIME_MAP = 	[
 	["4 min", 240]	
 ]
 
-const OT_LABELS = [
-	"Overtime: Ties Allowed",
-	"Overtime: 3v3 Sudden Death",
-	"Overtime: 3v3 OT + Shootout"
-]
-
 var ot_btn: Button = null
+var game_mode_btn: Button = null
+var game_mode_desc: Label = null
+var goalie_control: CheckBox = null
 
 func _ready() -> void:
+	Season.season_on = false
 	home_idx = Globals.home_team_index
 	away_idx = Globals.away_team_index
-	Globals.period_length = TIME_MAP[2][1]
-	%GoalieControl.button_pressed = Globals.allow_goalie_control
+
+	var time_idx: int = 2
+	for i in range(TIME_MAP.size()):
+		if int(TIME_MAP[i][1]) == int(Globals.period_length):
+			time_idx = i
+			break
+	Globals.period_length = TIME_MAP[time_idx][1]
+	%Time.set_value_no_signal(float(time_idx))
+	%TimeLabel.text = "Period Length: " + TIME_MAP[time_idx][0]
+
+	goalie_control = %GoalieControl
+	goalie_control.button_pressed = Globals.allow_goalie_control
 	home_difficulty.value = Globals.home_ai_difficulty
 	away_difficulty.value = Globals.away_ai_difficulty
 	home_difficulty.value_changed.connect(_on_home_difficulty_changed)
@@ -46,21 +54,99 @@ func _ready() -> void:
 	_on_home_difficulty_changed(home_difficulty.value)
 	_on_away_difficulty_changed(away_difficulty.value)
 
-	ot_btn = Button.new()
-	ot_btn.custom_minimum_size = Vector2(340, 42)
-	ot_btn.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	ot_btn.text = OT_LABELS[clampi(Globals.ot_mode, 0, OT_LABELS.size() - 1)]
-	ot_btn.pressed.connect(_on_ot_mode_pressed)
-	$VBoxContainer.add_child(ot_btn)
-	$VBoxContainer.move_child(ot_btn, $VBoxContainer/Buttons.get_index())
+	$VBoxContainer.add_theme_constant_override("separation", 12)
 
+	# Game Type Selector (< Game Type: ... > + description)
+	var mode_box := VBoxContainer.new()
+	mode_box.add_theme_constant_override("separation", 4)
+	mode_box.alignment = BoxContainer.ALIGNMENT_CENTER
+
+	var mode_row := HBoxContainer.new()
+	mode_row.add_theme_constant_override("separation", 10)
+	mode_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	mode_box.add_child(mode_row)
+
+	var mode_prev := Button.new()
+	mode_prev.text = "<"
+	mode_prev.custom_minimum_size = Vector2(56, 42)
+	mode_prev.pressed.connect(func(): _step_game_mode(-1))
+	mode_row.add_child(mode_prev)
+
+	game_mode_btn = Button.new()
+	game_mode_btn.custom_minimum_size = Vector2(320, 42)
+	game_mode_btn.pressed.connect(func(): _step_game_mode(1))
+	mode_row.add_child(game_mode_btn)
+
+	var mode_next := Button.new()
+	mode_next.text = ">"
+	mode_next.custom_minimum_size = Vector2(56, 42)
+	mode_next.pressed.connect(func(): _step_game_mode(1))
+	mode_row.add_child(mode_next)
+
+	game_mode_desc = Label.new()
+	game_mode_desc.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	game_mode_desc.add_theme_font_size_override("font_size", 15)
+	game_mode_desc.add_theme_color_override("font_color", Color(0.92, 0.95, 1.0))
+	game_mode_desc.add_theme_color_override("font_outline_color", Color(0, 0, 0, 1))
+	game_mode_desc.add_theme_constant_override("outline_size", 5)
+	mode_box.add_child(game_mode_desc)
+
+	var insert_idx: int = goalie_control.get_index()
+	$VBoxContainer.add_child(mode_box)
+	$VBoxContainer.move_child(mode_box, insert_idx)
+
+	# Compact Match Options Row (Goalie Control + Overtime Mode)
+	var options_row := HBoxContainer.new()
+	options_row.add_theme_constant_override("separation", 24)
+	options_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	$VBoxContainer.add_child(options_row)
+	$VBoxContainer.move_child(options_row, mode_box.get_index() + 1)
+
+	goalie_control.reparent(options_row, false)
+
+	ot_btn = Button.new()
+	ot_btn.custom_minimum_size = Vector2(320, 42)
+	ot_btn.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	ot_btn.pressed.connect(_on_ot_mode_pressed)
+	options_row.add_child(ot_btn)
+
+	_update_game_mode_ui()
 	$VBoxContainer/Buttons/Play.grab_focus()
 	update_ui()
 
-func _on_ot_mode_pressed() -> void:
-	Globals.ot_mode = (Globals.ot_mode + 1) % OT_LABELS.size()
+func _step_game_mode(delta_idx: int) -> void:
+	var count: int = Globals.GAME_MODE_INFO.size()
+	Globals.game_mode = (Globals.game_mode + delta_idx + count) % count
+	_update_game_mode_ui()
+	Globals.save_settings()
+
+func _get_ot_label(ot_idx: int, skaters_per_team: int) -> String:
+	var ot_skaters: int = mini(skaters_per_team, 3)
+	match ot_idx:
+		0:
+			return "Overtime: Ties Allowed"
+		1:
+			return "Overtime: %dv%d Sudden Death" % [ot_skaters, ot_skaters]
+		_:
+			return "Overtime: %dv%d OT + Shootout" % [ot_skaters, ot_skaters]
+
+func _update_game_mode_ui() -> void:
+	var info: Dictionary = Globals.get_game_mode_info(Globals.game_mode)
+	var is_so_only: bool = bool(info.get("shootout_only", false))
+	var skaters: int = int(info.get("skaters", 5))
+	if game_mode_btn:
+		game_mode_btn.text = "Game Type: %s" % str(info.get("name", "5v5 (Standard)"))
+	if game_mode_desc:
+		game_mode_desc.text = str(info.get("desc", ""))
 	if ot_btn:
-		ot_btn.text = OT_LABELS[Globals.ot_mode]
+		ot_btn.text = _get_ot_label(clampi(Globals.ot_mode, 0, 2), skaters)
+		ot_btn.visible = not is_so_only
+	%TimeLabel.visible = not is_so_only
+	%Time.visible = not is_so_only
+
+func _on_ot_mode_pressed() -> void:
+	Globals.ot_mode = (Globals.ot_mode + 1) % 3
+	_update_game_mode_ui()
 	Globals.save_settings()
 
 func _on_home_difficulty_changed(value: float) -> void:
@@ -108,7 +194,7 @@ func _on_away_next_pressed() -> void:
 	update_ui()
 
 func _on_play_pressed() -> void:
-	Globals.allow_goalie_control = %GoalieControl.button_pressed
+	Globals.allow_goalie_control = goalie_control.button_pressed
 	Globals.home_team_index = home_idx
 	Globals.away_team_index = away_idx
 	Globals.home_ai_difficulty = int(home_difficulty.value)

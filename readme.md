@@ -105,7 +105,5 @@ AI was used somewhat heavily for the game's code, mostly for trivial features an
 graphical or audio assets. At the time of writing, the split of human-to-ai code was about 60%-40%.
 
 # TODO:
-- Remove all placeholder assets
 - Improve UI and cutscenes
-- Add more teams
 - Improve readme

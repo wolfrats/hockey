@@ -12,6 +12,8 @@ func _on_area_2d_body_entered(body: Node2D) -> void:
 				if Globals.manager.has_method("on_shootout_goal"):
 					Globals.manager.on_shootout_goal(goal_name)
 				return
+			if Globals.manager.anim_manager.current_phase != AnimationManager.Phase.PLAYING:
+				return
 
 		if body.posessor != null and body.has_method("refresh_current_possessor_info"):
 			body.refresh_current_possessor_info()

@@ -120,13 +120,35 @@ var match_away_score: int = 0
 var match_ended_in: String = ""
 var match_shootout_home: int = 0
 var match_shootout_away: int = 0
+var match_shootout_log: Array[Dictionary] = []
+
+enum GameMode {
+	STANDARD_5V5,
+	FOUR_V_FOUR,
+	THREE_V_THREE,
+	TWO_V_TWO,
+	ONE_V_ONE,
+	TWO_PUCK,
+	SHOOTOUT_ONLY,
+}
+
+const GAME_MODE_INFO: Array[Dictionary] = [
+	{"id": GameMode.STANDARD_5V5, "name": "5v5 (Standard)", "short": "5v5", "skaters": 5, "pucks": 1, "shootout_only": false, "desc": "Classic 5-on-5 hockey"},
+	{"id": GameMode.FOUR_V_FOUR, "name": "4v4", "short": "4v4", "skaters": 4, "pucks": 1, "shootout_only": false, "desc": "Open-ice 4-on-4 hockey"},
+	{"id": GameMode.THREE_V_THREE, "name": "3v3", "short": "3v3", "skaters": 3, "pucks": 1, "shootout_only": false, "desc": "Fast-paced 3-on-3 hockey"},
+	{"id": GameMode.TWO_V_TWO, "name": "2v2", "short": "2v2", "skaters": 2, "pucks": 1, "shootout_only": false, "desc": "High-space 2-on-2 showdown"},
+	{"id": GameMode.ONE_V_ONE, "name": "1v1", "short": "1v1", "skaters": 1, "pucks": 1, "shootout_only": false, "desc": "Head-to-head 1-on-1 duel"},
+	{"id": GameMode.TWO_PUCK, "name": "2 Puck Mode", "short": "2-Puck", "skaters": 5, "pucks": 2, "shootout_only": false, "desc": "5v5 chaos with two pucks on the ice"},
+	{"id": GameMode.SHOOTOUT_ONLY, "name": "Shootout Only", "short": "Shootout", "skaters": 5, "pucks": 1, "shootout_only": true, "desc": "Skip regulation and go straight to a shootout"},
+]
 
 var home_team_index: int = 0
 var away_team_index: int = 1
 var allow_goalie_control: bool = false
 var home_ai_difficulty: int = 0
 var away_ai_difficulty: int = 0
-var ot_mode: int = 2 # 0 = Ties Allowed, 1 = 3v3 Sudden Death OT, 2 = 3v3 OT + Shootout
+var game_mode: int = GameMode.STANDARD_5V5
+var ot_mode: int = 2 # 0 = Ties Allowed, 1 = Sudden Death OT, 2 = OT + Shootout
 var sfx_volume: float = 1.0
 var sounds: Dictionary[String, AudioStreamPlayer2D] = {}
 var menu_opened: bool = false
@@ -643,6 +665,25 @@ func clear_match_stats() -> void:
 	match_ended_in = ""
 	match_shootout_home = 0
 	match_shootout_away = 0
+	match_shootout_log.clear()
+
+func get_active_game_mode() -> int:
+	if Season != null and Season.season_on:
+		return GameMode.STANDARD_5V5
+	return clampi(game_mode, 0, GAME_MODE_INFO.size() - 1)
+
+func get_game_mode_info(mode: int = -1) -> Dictionary:
+	var idx: int = get_active_game_mode() if mode < 0 else clampi(mode, 0, GAME_MODE_INFO.size() - 1)
+	return GAME_MODE_INFO[idx]
+
+func get_mode_skater_count(mode: int = -1) -> int:
+	return int(get_game_mode_info(mode).get("skaters", 5))
+
+func get_mode_puck_count(mode: int = -1) -> int:
+	return int(get_game_mode_info(mode).get("pucks", 1))
+
+func is_shootout_only_mode(mode: int = -1) -> bool:
+	return bool(get_game_mode_info(mode).get("shootout_only", false))
 
 func get_skater_stat_key(team_index: int, number: int) -> String:
 	return "%d:%d" % [team_index, number]
@@ -1262,6 +1303,7 @@ func load_settings() -> void:
 		home_team_index = config.get_value("Settings", "home_team_index", 0)
 		away_team_index = config.get_value("Settings", "away_team_index", 1)
 		sfx_volume = clampf(float(config.get_value("Settings", "sfx_volume", 1.0)), 0.0, 1.0)
+		game_mode = clampi(int(config.get_value("Settings", "game_mode", GameMode.STANDARD_5V5)), 0, GAME_MODE_INFO.size() - 1)
 		ot_mode = clampi(int(config.get_value("Settings", "ot_mode", 2)), 0, 2)
 		if config.has_section("Controls"):
 			for key in config.get_section_keys("Controls"):
@@ -1302,6 +1344,7 @@ func save_settings() -> void:
 	config.set_value("Settings", "home_team_index", home_team_index)
 	config.set_value("Settings", "away_team_index", away_team_index)
 	config.set_value("Settings", "sfx_volume", sfx_volume)
+	config.set_value("Settings", "game_mode", game_mode)
 	config.set_value("Settings", "ot_mode", ot_mode)
 	for dev_id in keyboard_bindings.keys():
 		config.set_value("Controls", "kb_%d" % int(dev_id), keyboard_bindings[dev_id])

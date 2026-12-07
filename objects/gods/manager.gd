@@ -3,6 +3,7 @@ class_name Manager extends Node2D
 signal shot(team: bool, position: Vector2, vector: Vector2)
 
 const FAN_SCENE = preload("res://objects/environment/fan.tscn")
+const PUCK_SCENE = preload("res://objects/environment/puck.tscn")
 const PAUSE_MENU_SCRIPT = preload("res://objects/gods/pause_menu.gd")
 const FIGHT_CONTROLLER_SCRIPT = preload("res://objects/gods/fight_controller.gd")
 const MITES_CONTROLLER_SCRIPT = preload("res://objects/gods/mites_controller.gd")
@@ -14,6 +15,11 @@ var current_period: int = 1
 
 var time_remaining: float = 0.0
 var ot_is_3v3: bool = false
+var active_game_mode: int = Globals.GameMode.STANDARD_5V5
+var base_skaters_per_team: int = 5
+var current_skaters_per_team: int = 5
+var puck_count: int = 1
+var is_shootout_only: bool = false
 
 var ui_layer: CanvasLayer
 var score_label: Label
@@ -85,6 +91,9 @@ func _ready() -> void:
 	pause_menu.manager = self
 	add_child(pause_menu)
 
+	if not is_practice:
+		_apply_game_mode_setup()
+
 	setup_multiplayer()
 
 	var ghosts_node = get_node_or_null("Ghosts")
@@ -131,6 +140,14 @@ func _ready() -> void:
 				logoc.visible = true
 				logoc.texture = logo_texture
 
+		if is_shootout_only:
+			var cm := get_tree().root.get_node_or_null("Rink/CanvasModulate")
+			if cm:
+				cm.color = Color.WHITE
+			for l in lights:
+				l.visible = false
+			start_shootout()
+
 	for y in range(0, 4):
 		for x in range(0, 2000, 50):
 			var path: int = x + y * 50
@@ -165,6 +182,51 @@ func _ready() -> void:
 			add_child(fan2)
 			fan2.global_position = Vector2(x * 50 + 2048, y + x * 20)
 			fan2.scale.x = -1
+
+
+func _apply_game_mode_setup() -> void:
+	active_game_mode = Globals.get_active_game_mode()
+	var info: Dictionary = Globals.get_game_mode_info(active_game_mode)
+	base_skaters_per_team = clampi(int(info.get("skaters", 5)), 1, 5)
+	current_skaters_per_team = base_skaters_per_team
+	puck_count = maxi(1, int(info.get("pucks", 1)))
+	is_shootout_only = bool(info.get("shootout_only", false))
+
+	if not is_shootout_only and base_skaters_per_team < 5:
+		for team_name in ["Team1", "Team2"]:
+			var team_node := get_node_or_null(team_name)
+			if team_node:
+				var children := team_node.get_children()
+				for i in range(children.size()):
+					if children[i] is Skater:
+						children[i].set_ot_benched(i >= base_skaters_per_team)
+
+	if puck_count > 1:
+		var pucks_node := get_node_or_null("Pucks")
+		if pucks_node:
+			var existing_pucks: int = 0
+			for child in pucks_node.get_children():
+				if child is Puck:
+					existing_pucks += 1
+			for i in range(existing_pucks, puck_count):
+				var extra_puck: Puck = PUCK_SCENE.instantiate()
+				extra_puck.name = "Puck%d" % (i + 1)
+				extra_puck.position = Vector2(1007.0, 509.0 + float(i) * 28.0)
+				extra_puck.continuous_cd = RigidBody2D.CCD_MODE_CAST_RAY
+				extra_puck.max_contacts_reported = 18
+				pucks_node.add_child(extra_puck)
+
+
+func get_skaters_per_team() -> int:
+	return current_skaters_per_team
+
+
+func count_active_skaters(is_home: bool) -> int:
+	var count: int = 0
+	for s in get_tree().get_nodes_in_group("skaters"):
+		if s is Skater and s.home_team == is_home and not s.is_out_of_play():
+			count += 1
+	return count
 
 
 func toggle_pause() -> void:
@@ -236,6 +298,8 @@ func _update_players() -> void:
 
 	for skater in all_team_skaters:
 		skater.ghost = null
+	for p in current_players:
+		p.skater = null
 
 	for i in range(current_players.size()):
 		var p = current_players[i]
@@ -254,6 +318,11 @@ func _update_players() -> void:
 					home_skaters[home_assigned_count].ghost = p
 					p.skater = home_skaters[home_assigned_count]
 					home_assigned_count += 1
+				elif Globals.allow_goalie_control:
+					var hg := get_team_goalie(true)
+					if hg != null and not hg.pulled and hg.ghost == null:
+						hg.ghost = p
+						p.skater = hg
 			else:
 				while away_assigned_count < away_skaters.size() and away_skaters[away_assigned_count].ot_benched:
 					away_assigned_count += 1
@@ -261,6 +330,11 @@ func _update_players() -> void:
 					away_skaters[away_assigned_count].ghost = p
 					p.skater = away_skaters[away_assigned_count]
 					away_assigned_count += 1
+				elif Globals.allow_goalie_control:
+					var ag := get_team_goalie(false)
+					if ag != null and not ag.pulled and ag.ghost == null:
+						ag.ghost = p
+						p.skater = ag
 		else:
 			p.device_id = -1
 
@@ -380,6 +454,8 @@ func call_penalty_on_skater(offender: Skater, ref: Referee, duration: float = 30
 		return
 	if delayed_penalty_offender != null:
 		return
+	if offender == null or not is_instance_valid(offender) or count_active_skaters(offender.home_team) <= 1:
+		return
 
 	# Check who currently controls the puck
 	var offending_has_puck: bool = false
@@ -435,6 +511,8 @@ func cancel_delayed_penalty() -> void:
 
 func _enforce_penalty(offender: Skater, ref: Referee, duration: float) -> void:
 	if offender == null or not is_instance_valid(offender):
+		return
+	if count_active_skaters(offender.home_team) <= 1:
 		return
 	if fight_controller != null and fight_controller.active:
 		return
@@ -566,15 +644,17 @@ func get_next_tiebreaker_action() -> String:
 func prepare_overtime(use_3v3: bool) -> void:
 	ot_is_3v3 = use_3v3
 	if use_3v3:
+		var ot_skaters: int = mini(base_skaters_per_team, 3)
+		current_skaters_per_team = ot_skaters
 		for team_name in ["Team1", "Team2"]:
 			var team_node := get_node_or_null(team_name)
 			if team_node:
 				var children := team_node.get_children()
 				for i in range(children.size()):
 					if children[i] is Skater:
-						children[i].set_ot_benched(i >= 3)
+						children[i].set_ot_benched(i >= ot_skaters)
 		_ensure_players_on_active_skaters()
-		show_banner("SUDDEN DEATH OVERTIME (3v3)!", Color(0.95, 0.3, 0.2), 3.5)
+		show_banner("SUDDEN DEATH OVERTIME (%dv%d)!" % [ot_skaters, ot_skaters], Color(0.95, 0.3, 0.2), 3.5)
 	else:
 		show_banner("PLAYOFF SUDDEN DEATH OVERTIME!", Color(1.0, 0.8, 0.15), 3.5)
 
@@ -582,7 +662,8 @@ func prepare_overtime(use_3v3: bool) -> void:
 func _ensure_players_on_active_skaters() -> void:
 	for p in get_active_players():
 		if p.skater is Skater and p.skater.ot_benched:
-			var team_node := get_node_or_null("Team1" if p.skater.home_team else "Team2")
+			var is_home: bool = p.skater.home_team
+			var team_node := get_node_or_null("Team1" if is_home else "Team2")
 			p.skater.ghost = null
 			p.skater = null
 			if team_node:
@@ -591,6 +672,11 @@ func _ensure_players_on_active_skaters() -> void:
 						s.ghost = p
 						p.skater = s
 						break
+			if p.skater == null and Globals.allow_goalie_control:
+				var g := get_team_goalie(is_home)
+				if g != null and not g.pulled and g.ghost == null:
+					g.ghost = p
+					p.skater = g
 
 
 func start_shootout() -> void:
@@ -651,31 +737,47 @@ func setup_shootout_turn() -> void:
 			else:
 				s.set_ot_benched(true)
 
-	# Assign human player ghosts to shooter / goalie
-	var assigned_shooter: bool = false
+	# Assign human player ghosts to shooter / goalie (rotating among co-op teammates)
 	var def_goalie := get_team_goalie(not shootout_turn_home)
 	if def_goalie:
 		def_goalie.ghost = null
+	var off_humans: Array = []
+	var def_humans: Array = []
 	for p in get_active_players():
 		p.skater = null
 		var idx: int = p.player_index
 		var choice: int = Globals.player_teams[idx] if (idx >= 0 and idx < Globals.player_teams.size()) else 0
 		var player_is_home: bool = (choice == 0)
-		if player_is_home == shootout_turn_home and not assigned_shooter and chosen != null:
-			chosen.ghost = p
-			p.skater = chosen
-			assigned_shooter = true
-		elif player_is_home != shootout_turn_home and Globals.allow_goalie_control and def_goalie != null and def_goalie.ghost == null:
-			def_goalie.ghost = p
-			p.skater = def_goalie
+		if player_is_home == shootout_turn_home:
+			off_humans.append(p)
+		else:
+			def_humans.append(p)
+	if not off_humans.is_empty() and chosen != null:
+		var turn_num: int = maxi(0, (shootout_home_idx if shootout_turn_home else shootout_away_idx) - 1)
+		var shooter_player = off_humans[turn_num % off_humans.size()]
+		chosen.ghost = shooter_player
+		shooter_player.skater = chosen
+	if not def_humans.is_empty() and Globals.allow_goalie_control and def_goalie != null:
+		var def_turn_num: int = maxi(0, (shootout_away_idx if shootout_turn_home else shootout_home_idx))
+		var goalie_player = def_humans[def_turn_num % def_humans.size()]
+		def_goalie.ghost = goalie_player
+		goalie_player.skater = def_goalie
 
-	# Place puck at center ice
+	# Place only one active puck at center ice (hide any extra pucks from multi-puck modes)
+	var first_puck_placed: bool = false
 	for p in get_tree().get_nodes_in_group("pucks"):
 		if p is Puck:
-			p.home(Vector2(1005.5, 509.0))
-			p.visible = true
-			p.freeze = true
-			p.colidable = true
+			if not first_puck_placed:
+				p.home(Vector2(1005.5, 509.0))
+				p.visible = true
+				p.freeze = true
+				p.colidable = true
+				first_puck_placed = true
+			else:
+				p.home(Vector2(1005.5, -200.0))
+				p.visible = false
+				p.freeze = true
+				p.colidable = false
 
 	_update_shootout_ui()
 	if chosen != null:
@@ -688,7 +790,7 @@ func begin_shootout_attempt() -> void:
 		shootout_shooter.anim_state = ""
 		shootout_shooter.needs_reset = false
 		for p in get_tree().get_nodes_in_group("pucks"):
-			if p is Puck:
+			if p is Puck and p.visible:
 				p.freeze = false
 				p.assign_possessor(shootout_shooter)
 				break
@@ -717,7 +819,7 @@ func step_shootout(delta: float) -> void:
 
 	var puck_node: Puck = null
 	for p in get_tree().get_nodes_in_group("pucks"):
-		if p is Puck:
+		if p is Puck and p.visible:
 			puck_node = p
 			break
 	if puck_node == null:
@@ -769,6 +871,19 @@ func conclude_shootout_attempt(scored: bool) -> void:
 			p.freeze = true
 			p.colidable = false
 
+	Globals.match_shootout_log.append({
+		"round": shootout_round,
+		"team_home": shootout_turn_home,
+		"team_index": Globals.home_team_index if shootout_turn_home else Globals.away_team_index,
+		"shooter_display": shootout_shooter.get_skater_display() if (shootout_shooter != null and is_instance_valid(shootout_shooter)) else "Shooter",
+		"scored": scored,
+		"saved": (not scored and shootout_goalie_touched),
+	})
+
+	if is_shootout_only:
+		home_score = shootout_home_goals
+		away_score = shootout_away_goals
+
 	_update_shootout_ui()
 	anim_manager.set_phase(AnimationManager.Phase.SHOOTOUT_RESULT)
 
@@ -792,11 +907,16 @@ func advance_shootout_turn() -> void:
 			clinched = true
 
 	if clinched:
-		if shootout_home_goals > shootout_away_goals:
-			home_score += 1
+		if is_shootout_only:
+			home_score = shootout_home_goals
+			away_score = shootout_away_goals
+			Globals.match_ended_in = "SHOOTOUT"
 		else:
-			away_score += 1
-		Globals.match_ended_in = "SO"
+			if shootout_home_goals > shootout_away_goals:
+				home_score += 1
+			else:
+				away_score += 1
+			Globals.match_ended_in = "SO"
 		Globals.match_shootout_home = shootout_home_goals
 		Globals.match_shootout_away = shootout_away_goals
 		finish_match()
@@ -916,7 +1036,9 @@ func _process(delta: float) -> void:
 			var goal_x: float = 1710.0 if shootout_turn_home else 301.0
 			target_pos = shootout_shooter.global_position.lerp(Vector2(goal_x, 509.0), 0.3)
 		else:
-			var target_count = 0
+			var human_pos := Vector2.ZERO
+			var human_count: int = 0
+			var human_puck: Puck = null
 			var team1 = get_node_or_null("Team1")
 			var team2 = get_node_or_null("Team2")
 			var all_skaters = []
@@ -930,26 +1052,64 @@ func _process(delta: float) -> void:
 
 			for skater in all_skaters:
 				if skater.ghost != null:
-					target_pos += skater.global_position
-					target_count += 1
-			if target_count > 0:
-				target_pos /= target_count
-			target_count = 1
+					human_pos += skater.global_position
+					human_count += 1
+					if skater is Skater and skater.puck != null and is_instance_valid(skater.puck):
+						human_puck = skater.puck
+			if human_count > 0:
+				human_pos /= float(human_count)
+
+			var visible_pucks: Array[Puck] = []
 			var pucks_node = get_node_or_null("Pucks")
 			if pucks_node:
-				for puck in pucks_node.get_children():
-					if puck is Puck:
-						target_pos += puck.global_position
-						target_count += 1
-						break
+				for p in pucks_node.get_children():
+					if p is Puck and p.visible:
+						visible_pucks.append(p)
 
-			if target_count > 0:
-				target_pos /= target_count
-				if anim_manager:
-					var phase = anim_manager.current_phase
-					if phase == AnimationManager.Phase.POST_PERIOD_SKATE_OUT \
-							or phase == AnimationManager.Phase.POST_PERIOD_WAIT:
-						target_pos = Vector2(1005.5, 509)
+			if human_count > 0:
+				if visible_pucks.is_empty():
+					target_pos = human_pos
+				elif visible_pucks.size() == 1:
+					target_pos = (human_pos + visible_pucks[0].global_position) * 0.5
+				else:
+					var primary_puck: Puck = human_puck if (human_puck != null and human_puck.visible) else visible_pucks[0]
+					if human_puck == null or not human_puck.visible:
+						var min_d: float = INF
+						for vp in visible_pucks:
+							var d: float = human_pos.distance_squared_to(vp.global_position)
+							if d < min_d:
+								min_d = d
+								primary_puck = vp
+					if is_practice:
+						target_pos = (human_pos + primary_puck.global_position) * 0.5
+					else:
+						var puck_mid := Vector2.ZERO
+						for vp in visible_pucks:
+							puck_mid += vp.global_position
+						puck_mid /= float(visible_pucks.size())
+						target_pos = human_pos.lerp(primary_puck.global_position, 0.45).lerp(puck_mid, 0.15)
+						var spread: float = visible_pucks[0].global_position.distance_to(visible_pucks[1].global_position)
+						var zoom_val: float = clampf(lerpf(1.0, 0.88, clampf((spread - 250.0) / 800.0, 0.0, 1.0)), 0.88, 1.0)
+						target_zoom = Vector2(zoom_val, zoom_val)
+			else:
+				if visible_pucks.is_empty():
+					target_pos = Vector2(1005.5, 509.0)
+				else:
+					var puck_mid := Vector2.ZERO
+					for vp in visible_pucks:
+						puck_mid += vp.global_position
+					target_pos = puck_mid / float(visible_pucks.size())
+					if visible_pucks.size() > 1:
+						var spread: float = visible_pucks[0].global_position.distance_to(visible_pucks[1].global_position)
+						var zoom_val: float = clampf(lerpf(1.0, 0.86, clampf((spread - 250.0) / 800.0, 0.0, 1.0)), 0.86, 1.0)
+						target_zoom = Vector2(zoom_val, zoom_val)
+
+			if anim_manager:
+				var phase = anim_manager.current_phase
+				if phase == AnimationManager.Phase.POST_PERIOD_SKATE_OUT \
+						or phase == AnimationManager.Phase.POST_PERIOD_WAIT:
+					target_pos = Vector2(1005.5, 509)
+					target_zoom = Vector2.ONE
 
 		main_camera.global_position = main_camera.global_position.lerp(target_pos, 5.0 * delta)
 		main_camera.zoom = main_camera.zoom.lerp(target_zoom, 4.0 * delta)
@@ -1365,7 +1525,7 @@ func _update_power_play_hud() -> void:
 
 	if delayed_penalty_offender != null and is_instance_valid(delayed_penalty_offender):
 		var adv_team: String = StatBook.TEAMS[Globals.away_team_index if delayed_penalty_offender.home_team else Globals.home_team_index]["name"]
-		pp_label.text = "DELAYED PENALTY  |  %s 6v5" % adv_team
+		pp_label.text = "DELAYED PENALTY  |  %s %dv%d" % [adv_team, current_skaters_per_team + 1, current_skaters_per_team]
 		var style: StyleBoxFlat = pp_panel.get_theme_stylebox("panel") as StyleBoxFlat
 		if style:
 			style.border_color = Color(1.0, 0.8, 0.1)
@@ -1429,6 +1589,9 @@ func _update_power_play_hud() -> void:
 
 func update_ui() -> void:
 	score_label.text = "%d - %d" % [home_score, away_score]
+	var mode_tag: String = ""
+	if active_game_mode != Globals.GameMode.STANDARD_5V5 and not is_shootout_only:
+		mode_tag = " (%s)" % str(Globals.get_game_mode_info(active_game_mode).get("short", ""))
 	if shootout_active:
 		period_label.text = "SHOOTOUT"
 		timer_label.text = "0:%02d" % maxi(0, int(ceil(shootout_shot_clock)))
@@ -1436,17 +1599,20 @@ func update_ui() -> void:
 		period_label.text = "1st Intermission"
 		timer_label.text = "MITES"
 	elif current_period == 4:
-		period_label.text = "OT (3v3)" if ot_is_3v3 else "OT"
+		var ot_tag: String = "%dv%d" % [current_skaters_per_team, current_skaters_per_team]
+		if puck_count > 1:
+			ot_tag += " • 2-Puck"
+		period_label.text = "OT (%s)" % ot_tag if ot_is_3v3 else ("OT" + mode_tag)
 		var mins = int(time_remaining / 60)
 		var secs = int(time_remaining) % 60
 		timer_label.text = "%d:%02d" % [mins, secs]
 	elif current_period > 4:
-		period_label.text = "OT %d" % (current_period - 3)
+		period_label.text = ("OT %d" % (current_period - 3)) + mode_tag
 		var mins = int(time_remaining / 60)
 		var secs = int(time_remaining) % 60
 		timer_label.text = "%d:%02d" % [mins, secs]
 	else:
-		period_label.text = "Period %d" % current_period
+		period_label.text = ("Period %d" % current_period) + mode_tag
 		var mins = int(time_remaining / 60)
 		var secs = int(time_remaining) % 60
 		timer_label.text = "%d:%02d" % [mins, secs]
