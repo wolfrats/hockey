@@ -4,36 +4,39 @@ extends Node3D
 var velocity: Vector3 = Vector3.ZERO
 var angular_vel_y: float = 0.0
 var on_ice: bool = false
+var _accent_color: Color = Color(0.20, 0.65, 1.0)
+var _stripe_mat: StandardMaterial3D = null
 
 
-func _init() -> void:
+func _ready() -> void:
 	_build_stick_mesh()
 
 
 func _build_stick_mesh() -> void:
-	var shaft_mat := StandardMaterial3D.new()
-	shaft_mat.albedo_color = Color(0.58, 0.42, 0.24)
-	shaft_mat.roughness = 0.5
+	# Lie flat on the ice (XZ plane) using the exact same sculpted shaft & curved blade as Stick3D!
+	var assembly := Node3D.new()
+	assembly.name = "StickAssembly"
+	assembly.rotation_degrees = Vector3(90.0, 0.0, 0.0)
+	add_child(assembly)
 
-	var tape_mat := StandardMaterial3D.new()
-	tape_mat.albedo_color = Color(0.12, 0.12, 0.14)
-	tape_mat.roughness = 0.85
+	var shaft_pivot := Node3D.new()
+	shaft_pivot.position = Vector3(-0.70, 0.0, 0.0)
+	shaft_pivot.rotation_degrees = Vector3(0.0, 0.0, -90.0)
+	_stripe_mat = Stick3D.build_shaft_visuals(shaft_pivot, _accent_color)
+	assembly.add_child(shaft_pivot)
 
-	var shaft := MeshInstance3D.new()
-	var sm := BoxMesh.new()
-	sm.size = Vector3(1.55, 0.045, 0.035)
-	shaft.mesh = sm
-	shaft.material_override = shaft_mat
-	add_child(shaft)
+	var blade_root := Node3D.new()
+	# Attach blade heel (-0.24, 0.025) seamlessly to shaft base (-0.70, 0) at authentic 132-deg hockey lie angle
+	blade_root.position = Vector3(-0.880, -0.162, 0.0)
+	blade_root.rotation_degrees = Vector3(0.0, 0.0, -132.0)
+	Stick3D.build_blade_visuals(blade_root)
+	assembly.add_child(blade_root)
 
-	var blade := MeshInstance3D.new()
-	var bm := BoxMesh.new()
-	bm.size = Vector3(0.42, 0.045, 0.14)
-	blade.mesh = bm
-	blade.position = Vector3(0.84, 0.0, 0.08)
-	blade.rotation_degrees = Vector3(0.0, -24.0, 0.0)
-	blade.material_override = tape_mat
-	add_child(blade)
+
+func set_team_accent(col: Color) -> void:
+	_accent_color = col
+	if _stripe_mat != null:
+		_stripe_mat.albedo_color = col
 
 
 func launch(start_ground_pos: Vector3, outward_x: float, _facing_right: bool = true) -> void:

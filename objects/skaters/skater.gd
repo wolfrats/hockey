@@ -134,6 +134,7 @@ func _ready() -> void:
 	stick = Stick3D.new()
 	stick.name = "Stick3D"
 	stick.owner_skater = self
+	stick.set_team_accent(colors.get("sleeve", colors.get("helmet", Color.BLUE)))
 	add_child(stick)
 	var init_ang: float = 0.0 if home_team else PI
 	stick.snap_to_angle(init_ang, Stick3D.DEFAULT_REACH)
@@ -678,6 +679,14 @@ func _physics_process(delta: float) -> void:
 	if anim_state != "fighting":
 		linear_damp = 1.85
 
+	# Step 3D stick physics first so hand grip targets are fresh for this frame!
+	var stick_active: bool = false
+	if stick:
+		stick_active = show_stick and visible and not is_out_of_play() and knocked_over <= Globals.ticks
+		stick.set_stick_active(stick_active)
+		if stick_active:
+			stick.step_physics(delta, ghost != null, stick_can_collide)
+
 	# Smoothly orient 3D visual body
 	if visual:
 		var target_yaw: float = visual_yaw
@@ -693,6 +702,9 @@ func _physics_process(delta: float) -> void:
 		if stick:
 			var body_xz_ang: float = atan2(facing_dir.z, facing_dir.x)
 			stick_rel_angle = wrapf(stick.current_angle - body_xz_ang, -PI, PI)
+			visual.set_stick_hand_targets(stick_active, stick.top_hand_world, stick.bottom_hand_world)
+		else:
+			visual.set_stick_hand_targets(false)
 
 		var horiz_spd: float = Vector2(linear_velocity.x, linear_velocity.z).length()
 		visual.animate(
@@ -712,13 +724,6 @@ func _physics_process(delta: float) -> void:
 			visual.set_modulate_color(c)
 		else:
 			visual.set_modulate_color(Color(1.0, 1.0, 1.0, current_alpha))
-
-	# Step 3D stick physics!
-	if stick:
-		var stick_active: bool = show_stick and visible and not is_out_of_play() and knocked_over <= Globals.ticks
-		stick.set_stick_active(stick_active)
-		if stick_active:
-			stick.step_physics(delta, ghost != null, stick_can_collide)
 
 
 func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:

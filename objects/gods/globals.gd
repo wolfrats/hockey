@@ -13,6 +13,14 @@ var away_shader_material: ShaderMaterial = ShaderMaterial.new()
 var fan_textures: Dictionary = {}
 var digit_images: Dictionary = {}
 var number_textures: Dictionary = {}
+var unit_box_mesh: BoxMesh = null
+
+
+func get_unit_box_mesh() -> BoxMesh:
+	if unit_box_mesh == null:
+		unit_box_mesh = BoxMesh.new()
+		unit_box_mesh.size = Vector3.ONE
+	return unit_box_mesh
 
 var ticks: int = 0
 var period_length: float = 120.0

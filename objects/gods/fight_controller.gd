@@ -709,6 +709,8 @@ func _chuck_stick(fighter: Skater, outward_x: float) -> void:
 	if manager == null:
 		return
 	var stick: DroppedStick = DROPPED_STICK_SCRIPT.new()
+	var colors: Dictionary = Globals.get_team_colors(fighter.get_team_index(), fighter.home_team)
+	stick.set_team_accent(colors.get("sleeve", colors.get("helmet", Color.BLUE)))
 	manager.add_child(stick)
 	stick.launch(fighter.global_position, outward_x)
 	dropped_sticks.append(stick)

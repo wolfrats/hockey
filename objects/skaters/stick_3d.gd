@@ -9,6 +9,7 @@ const BLADE_LENGTH: float = 0.60
 const BLADE_HEIGHT: float = 0.22
 const BLADE_THICKNESS: float = 0.09
 const BLADE_CENTER_Y: float = 0.11
+const SHAFT_LENGTH: float = 1.48
 
 const MAX_ANG_SPEED: float = 17.5
 const MAX_RADIAL_SPEED: float = 9.0
@@ -16,6 +17,7 @@ const MOMENTUM_TRANSFER_SCALE: float = 0.35
 const SUBSTEPS: int = 5
 
 var owner_skater = null # Skater
+var team_accent_color: Color = Color(0.20, 0.65, 1.0)
 
 # Control targets (world-space XZ angle = atan2(z, x), reach in meters, loft 0..1)
 var target_angle: float = 0.0
@@ -34,11 +36,15 @@ var prev_heel: Vector3 = Vector3.ZERO
 var prev_toe: Vector3 = Vector3.ZERO
 var has_prev_pose: bool = false
 
+# World-space grip points for skater hand animation
+var top_hand_world: Vector3 = Vector3.ZERO
+var bottom_hand_world: Vector3 = Vector3.ZERO
+
 # Visual & physics nodes
 var blade_body: AnimatableBody3D = null
-var blade_visual: MeshInstance3D = null
-var blade_toe_cap: MeshInstance3D = null
-var shaft_visual: MeshInstance3D = null
+var blade_visual: Node3D = null
+var shaft_pivot: Node3D = null
+var shaft_stripe_mat: StandardMaterial3D = null
 var aim_reticle: MeshInstance3D = null
 var aim_reticle_mat: StandardMaterial3D = null
 var stick_visible: bool = true
@@ -46,9 +52,82 @@ var stick_visible: bool = true
 var _sound_cd: float = 0.0
 
 
+static func _make_part_box(parent: Node3D, size: Vector3, pos: Vector3, mat: Material, rot_deg: Vector3 = Vector3.ZERO, cast_shadows: bool = true) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	mi.mesh = Globals.get_unit_box_mesh()
+	mi.scale = size
+	mi.position = pos
+	if rot_deg != Vector3.ZERO:
+		mi.rotation_degrees = rot_deg
+	mi.material_override = mat
+	if not cast_shadows:
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	parent.add_child(mi)
+	return mi
+
+
+static func build_blade_visuals(parent: Node3D) -> void:
+	# Sleek curved hockey blade sharing the global unit BoxMesh (4 boxes, 3 materials)
+	var carbon_mat := StandardMaterial3D.new()
+	carbon_mat.albedo_color = Color(0.13, 0.14, 0.17)
+	carbon_mat.roughness = 0.45
+	carbon_mat.metallic = 0.12
+
+	var tape_mat := StandardMaterial3D.new()
+	tape_mat.albedo_color = Color(0.08, 0.09, 0.11)
+	tape_mat.roughness = 0.88
+
+	var white_tape_mat := StandardMaterial3D.new()
+	white_tape_mat.albedo_color = Color(0.92, 0.93, 0.96)
+	white_tape_mat.roughness = 0.82
+
+	# Carbon heel
+	_make_part_box(parent, Vector3(0.15, 0.142, 0.036), Vector3(-0.195, -0.020, 0.0), carbon_mat, Vector3.ZERO, true)
+	# Curved taped mid-blade
+	_make_part_box(parent, Vector3(0.28, 0.128, 0.028), Vector3(0.015, -0.028, 0.014), tape_mat, Vector3(0.0, -7.0, 0.0), true)
+	# Crisp white athletic tape accent stripe near the toe
+	_make_part_box(parent, Vector3(0.095, 0.132, 0.031), Vector3(0.145, -0.028, 0.034), white_tape_mat, Vector3(0.0, -11.5, 0.0), false)
+	# Tapered curved toe tip with subtle upward rocker
+	_make_part_box(parent, Vector3(0.125, 0.100, 0.022), Vector3(0.235, -0.022, 0.056), tape_mat, Vector3(0.0, -16.0, 6.0), false)
+
+
+static func build_shaft_visuals(parent: Node3D, accent_color: Color) -> StandardMaterial3D:
+	# Sleek constant-length composite shaft sharing the global unit BoxMesh (4 boxes, 3 materials)
+	var carbon_mat := StandardMaterial3D.new()
+	carbon_mat.albedo_color = Color(0.10, 0.11, 0.14)
+	carbon_mat.roughness = 0.42
+	carbon_mat.metallic = 0.15
+
+	var stripe_mat := StandardMaterial3D.new()
+	stripe_mat.albedo_color = accent_color
+	stripe_mat.roughness = 0.38
+	stripe_mat.metallic = 0.10
+
+	var grip_mat := StandardMaterial3D.new()
+	grip_mat.albedo_color = Color(0.92, 0.93, 0.96)
+	grip_mat.roughness = 0.86
+
+	# Full rectangular composite shaft from blade heel up to butt-end (y = 0.0..1.46)
+	_make_part_box(parent, Vector3(0.046, 1.46, 0.034), Vector3(0.0, 0.73, 0.0), carbon_mat, Vector3.ZERO, true)
+	# Pro team-colored graphic accent band along mid-shaft
+	_make_part_box(parent, Vector3(0.050, 0.30, 0.038), Vector3(0.0, 0.72, 0.0), stripe_mat, Vector3.ZERO, false)
+	# Upper white athletic grip tape wrap (y = 1.26..1.45)
+	_make_part_box(parent, Vector3(0.054, 0.20, 0.042), Vector3(0.0, 1.35, 0.0), grip_mat, Vector3.ZERO, false)
+	# Flared white athletic tape butt-end knob
+	_make_part_box(parent, Vector3(0.070, 0.060, 0.058), Vector3(0.0, SHAFT_LENGTH - 0.01, 0.0), grip_mat, Vector3.ZERO, false)
+
+	return stripe_mat
+
+
 func _ready() -> void:
 	top_level = true
 	_build_stick_nodes()
+
+
+func set_team_accent(col: Color) -> void:
+	team_accent_color = col
+	if shaft_stripe_mat != null:
+		shaft_stripe_mat.albedo_color = col
 
 
 func _build_stick_nodes() -> void:
@@ -69,42 +148,18 @@ func _build_stick_nodes() -> void:
 	bcol.shape = bshape
 	blade_body.add_child(bcol)
 
-	var tape_mat := StandardMaterial3D.new()
-	tape_mat.albedo_color = Color(0.11, 0.11, 0.13)
-	tape_mat.roughness = 0.85
-
-	var tape_stripe_mat := StandardMaterial3D.new()
-	tape_stripe_mat.albedo_color = Color(0.92, 0.92, 0.94)
-	tape_stripe_mat.roughness = 0.75
-
-	blade_visual = MeshInstance3D.new()
-	var bm := BoxMesh.new()
-	bm.size = Vector3(BLADE_LENGTH, BLADE_HEIGHT * 0.82, BLADE_THICKNESS * 0.65)
-	blade_visual.mesh = bm
-	blade_visual.material_override = tape_mat
+	blade_visual = Node3D.new()
+	blade_visual.name = "BladeVisual"
+	build_blade_visuals(blade_visual)
 	blade_body.add_child(blade_visual)
-
-	blade_toe_cap = MeshInstance3D.new()
-	var tm := BoxMesh.new()
-	tm.size = Vector3(0.14, BLADE_HEIGHT * 0.84, BLADE_THICKNESS * 0.72)
-	blade_toe_cap.mesh = tm
-	blade_toe_cap.position = Vector3(BLADE_LENGTH * 0.36, 0.0, 0.0)
-	blade_toe_cap.material_override = tape_stripe_mat
-	blade_body.add_child(blade_toe_cap)
 
 	add_child(blade_body)
 
-	# Stick shaft connecting skater hands down to blade heel
-	shaft_visual = MeshInstance3D.new()
-	shaft_visual.name = "StickShaft"
-	var sm := BoxMesh.new()
-	sm.size = Vector3(0.042, 0.042, 1.0)
-	shaft_visual.mesh = sm
-	var shaft_mat := StandardMaterial3D.new()
-	shaft_mat.albedo_color = Color(0.62, 0.45, 0.26)
-	shaft_mat.roughness = 0.45
-	shaft_visual.material_override = shaft_mat
-	add_child(shaft_visual)
+	# Constant-length sculpted hockey shaft anchored cleanly at the blade heel
+	shaft_pivot = Node3D.new()
+	shaft_pivot.name = "StickShaftPivot"
+	shaft_stripe_mat = build_shaft_visuals(shaft_pivot, team_accent_color)
+	add_child(shaft_pivot)
 
 	# Subtle ice-surface reticle for human-controlled skaters
 	aim_reticle = MeshInstance3D.new()
@@ -137,6 +192,8 @@ func snap_to_angle(world_angle: float, reach: float = DEFAULT_REACH) -> void:
 
 
 func set_stick_active(active: bool) -> void:
+	if stick_visible == active and visible == active:
+		return
 	stick_visible = active
 	visible = active
 	if blade_body:
@@ -216,8 +273,8 @@ func step_physics(delta: float, is_human: bool, can_collide: bool) -> void:
 	has_prev_pose = true
 
 
-func _update_visual_and_body(teleport: bool) -> void:
-	if owner_skater == null or not is_instance_valid(owner_skater):
+func _update_visual_and_body(_teleport: bool) -> void:
+	if owner_skater == null or not is_instance_valid(owner_skater) or not is_inside_tree():
 		return
 	var o_pos: Vector3 = owner_skater.global_position
 	var radial := Vector3(cos(current_angle), 0.0, sin(current_angle))
@@ -226,30 +283,36 @@ func _update_visual_and_body(teleport: bool) -> void:
 
 	# Blade local X = radial (heel->toe), local Y = up (tilted by loft), local Z = tangent (blade face normal)
 	var blade_basis := Basis(radial, Vector3.UP, tangent).orthonormalized()
-	# Open/loft the blade face around its long X axis (tilting top back in direction of swing or open face)
 	var swing_sign: float = -1.0 if angular_velocity < -0.5 else 1.0
 	var loft_rad: float = current_loft * deg_to_rad(32.0) * swing_sign
 	blade_basis = blade_basis.rotated(radial, loft_rad)
 
-	if blade_body:
-		var xform := Transform3D(blade_basis, blade_pos)
-		if teleport:
-			blade_body.global_transform = xform
-		else:
-			blade_body.global_transform = xform
+	var blade_xform := Transform3D(blade_basis, blade_pos)
+	if blade_body and blade_body.is_inside_tree():
+		blade_body.global_transform = blade_xform
 
-	# Dynamic 3D stick shaft from skater's hands to blade heel
-	if shaft_visual:
-		var heel_pos: Vector3 = blade_pos - radial * (BLADE_LENGTH * 0.42) + Vector3(0.0, 0.04, 0.0)
-		var hand_pos: Vector3 = Vector3(o_pos.x, 1.02, o_pos.z) + radial * 0.34
-		var shaft_vec: Vector3 = heel_pos - hand_pos
-		var shaft_len: float = maxf(0.25, shaft_vec.length())
-		var mid: Vector3 = (hand_pos + heel_pos) * 0.5
-		shaft_visual.global_position = mid
-		var dir: Vector3 = shaft_vec / shaft_len
-		var up_ref: Vector3 = Vector3.UP if absf(dir.y) < 0.95 else Vector3.RIGHT
-		shaft_visual.look_at(heel_pos, up_ref)
-		shaft_visual.scale = Vector3(1.0, 1.0, shaft_len)
+	# Constant-length sculpted hockey shaft seamlessly joined at the blade heel!
+	if shaft_pivot and shaft_pivot.is_inside_tree():
+		var heel_joint_world: Vector3 = blade_xform * Vector3(-0.24, 0.025, 0.0)
+		var reach_frac: float = clampf((current_reach - MIN_REACH) / maxf(MAX_REACH - MIN_REACH, 0.001), 0.0, 1.0)
+		var guide_radial: float = lerpf(0.24, 0.52, reach_frac)
+		var guide_y: float = lerpf(0.84, 0.72, reach_frac)
+		var upper_guide: Vector3 = Vector3(o_pos.x, guide_y, o_pos.z) + radial * guide_radial - tangent * 0.14
+		var shaft_vec: Vector3 = upper_guide - heel_joint_world
+		var dist_to_guide: float = maxf(0.30, shaft_vec.length())
+		var y_ax: Vector3 = shaft_vec / dist_to_guide
+
+		var z_proj: Vector3 = tangent - y_ax * tangent.dot(y_ax)
+		var z_ax: Vector3 = z_proj.normalized() if z_proj.length_squared() > 0.0001 else (Vector3.BACK if absf(y_ax.z) < 0.92 else Vector3.RIGHT)
+		var x_ax: Vector3 = y_ax.cross(z_ax).normalized()
+		z_ax = x_ax.cross(y_ax).normalized()
+
+		shaft_pivot.global_transform = Transform3D(Basis(x_ax, y_ax, z_ax).orthonormalized(), heel_joint_world)
+
+		var top_dist: float = clampf(dist_to_guide, 0.80, SHAFT_LENGTH - 0.08)
+		var bot_dist: float = clampf(top_dist - 0.34, 0.38, top_dist - 0.20)
+		top_hand_world = heel_joint_world + y_ax * top_dist
+		bottom_hand_world = heel_joint_world + y_ax * bot_dist
 
 
 func _resolve_swept_puck_contacts(delta: float, curr_heel: Vector3, curr_toe: Vector3, radial: Vector3, shot_mult: float) -> void:
@@ -269,20 +332,17 @@ func _resolve_swept_puck_contacts(delta: float, curr_heel: Vector3, curr_toe: Ve
 		if puck.freeze or not puck.colidable or not puck.visible:
 			continue
 
-		# Quick broadphase reject
 		var p_pos: Vector3 = puck.global_position
 		var rough_dist_sq: float = Vector2(p_pos.x - skater_xz.x, p_pos.z - skater_xz.z).length_squared()
 		if rough_dist_sq > 9.5:
 			continue
 
-		# Vertical reach check (blade covers y in [0, BLADE_HEIGHT + 0.14])
 		if p_pos.y > BLADE_HEIGHT + Puck.PUCK_HEIGHT * 0.5 + 0.12:
 			continue
 
 		if not puck.can_be_swept_by_skater(skater_id):
 			continue
 
-		# Sub-stepped sweep from prev segment to curr segment
 		var hit_found: bool = false
 		var hit_closest: Vector3 = Vector3.ZERO
 		var hit_dist: float = INF
@@ -304,7 +364,6 @@ func _resolve_swept_puck_contacts(delta: float, curr_heel: Vector3, curr_toe: Ve
 		if not hit_found:
 			continue
 
-		# Compute exact world velocity of the blade at contact point `hit_closest`
 		var r_vec: Vector3 = Vector3(hit_closest.x - skater_xz.x, 0.0, hit_closest.z - skater_xz.z)
 		var r_len: float = maxf(0.2, r_vec.length())
 		var r_dir: Vector3 = r_vec / r_len
@@ -317,23 +376,17 @@ func _resolve_swept_puck_contacts(delta: float, curr_heel: Vector3, curr_toe: Ve
 		var swing_speed: float = blade_sweep_vel.length()
 		var rel_speed: float = rel_vel.length()
 
-		# Contact push-out normal from blade to puck
 		var push_vec := Vector3(p_pos.x - hit_closest.x, 0.0, p_pos.z - hit_closest.z)
 		var push_n: Vector3 = push_vec.normalized() if push_vec.length_squared() > 0.0001 else (rel_vel.normalized() if rel_speed > 0.1 else tan_dir)
 
-		# Separate overlap gently so puck never clips through the blade
 		var pen: float = hit_radius - hit_dist
 		if pen > 0.002:
 			puck.global_position.x += push_n.x * (pen + 0.004)
 			puck.global_position.z += push_n.z * (pen + 0.004)
 
-		# Decide cradling/pass-reception vs manual pass/shot/one-timer purely from physical blade velocity!
 		if swing_speed < 4.8:
-			# Tactile manual cradling & soft pass reception!
-			# Cushion incoming passes onto the taped blade instead of bouncing them away
 			var cushion_blend: float = clampf(delta * 26.0, 0.0, 0.85)
 			if rel_speed > 5.0:
-				# Fast incoming pass: absorb most energy softly onto the blade
 				cushion_blend = 0.72
 			var soft_blade_vel: Vector3 = Vector3(skater_vel.x, 0.0, skater_vel.z) + blade_sweep_vel * MOMENTUM_TRANSFER_SCALE
 			var target_vel: Vector3 = soft_blade_vel + push_n * maxf(0.0, pen * 4.0)
@@ -344,26 +397,22 @@ func _resolve_swept_puck_contacts(delta: float, curr_heel: Vector3, curr_toe: Ve
 				_sound_cd = 0.12
 				Globals.play_sound_at("HitSlow", p_pos, true)
 		else:
-			# Manual Pass / Wrist Shot / Slapshot / One-Timer — pure physical momentum transfer!
 			var sweep_dir: Vector3 = blade_sweep_vel / maxf(swing_speed, 0.001)
 			var hit_dir: Vector3 = sweep_dir
 			if rel_speed > 0.5 and rel_vel.dot(sweep_dir) > 0.0:
 				hit_dir = (sweep_dir * 0.72 + (rel_vel / rel_speed) * 0.28).normalized()
 
-			# Combine swing speed with incoming closing speed for crisp one-timers!
 			var closing_speed: float = maxf(0.0, (blade_world_vel - puck_vel_xz).dot(hit_dir))
 			var effective_speed: float = maxf(swing_speed * 1.15, closing_speed)
 			var flex_boost: float = 1.05 + clampf((swing_speed - 3.5) / 14.0, 0.0, 0.42)
 			var out_speed: float = clampf(effective_speed * flex_boost * shot_mult * MOMENTUM_TRANSFER_SCALE, 2.2, 16.0)
 			var new_vel_xz: Vector3 = hit_dir * out_speed + Vector3(skater_vel.x, 0.0, skater_vel.z) * 0.28
 
-			# 3D Lift / Loft from open blade face (saucer passes & top-shelf snipes!)
 			var vy: float = puck.linear_velocity.y
 			if current_loft > 0.06 and out_speed > 3.0:
 				var loft_rad: float = lerpf(deg_to_rad(8.0), deg_to_rad(28.0), current_loft)
 				vy = clampf(out_speed * sin(loft_rad) * 0.72, 0.8, 6.2)
 			elif out_speed > 9.5:
-				# Natural slight rise on heavy slapshots
 				vy = maxf(vy, clampf((out_speed - 9.0) * 0.16, 0.3, 1.5))
 
 			puck.linear_velocity = Vector3(new_vel_xz.x, vy, new_vel_xz.z)
@@ -371,7 +420,6 @@ func _resolve_swept_puck_contacts(delta: float, curr_heel: Vector3, curr_toe: Ve
 			puck.mark_swept_by_skater(skater_id, 0.075)
 			puck.register_touch(owner_skater, out_speed)
 
-			# Audio & visual juice scaled by physical impact speed
 			if _sound_cd <= 0.0:
 				_sound_cd = 0.08
 				if out_speed >= 11.0:

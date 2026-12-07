@@ -1184,6 +1184,8 @@ func _physics_process(_delta: float) -> void:
 						node.stick.current_reach = data["stick_reach"]
 						node.stick.current_loft = data["stick_loft"]
 						node.stick._update_visual_and_body(true)
+						if node.visual:
+							node.visual.set_stick_hand_targets(node.stick.stick_visible, node.stick.top_hand_world, node.stick.bottom_hand_world)
 				elif data["type"] == "goalie":
 					node.global_position = data["pos"]
 					node.visible = data["visible"]
