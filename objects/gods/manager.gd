@@ -550,7 +550,7 @@ func call_shot_through_net_penalty(offender: Skater, _goal_name: String, puck_po
 	Globals.play_sound_at("Blip1", puck_pos, false)
 	if penalized != null and count_active_skaters(penalized.home_team) > 1:
 		penalized.penalty(duration, false)
-		show_banner("NO GOAL! PENALTY (SHOT THROUGH NET) on %s — 0:%02d" % [penalized.get_skater_display(), int(duration)], Color(1.0, 0.35, 0.2), 3.5)
+		show_banner("NICE TRY CALEB! PENALTY (SHOT THROUGH NET) on %s — 0:%02d" % [penalized.get_skater_display(), int(duration)], Color(1.0, 0.35, 0.2), 3.5)
 	else:
 		show_banner("NO GOAL! Illegal shot through the net!", Color(1.0, 0.35, 0.2), 3.0)
 
