@@ -528,6 +528,39 @@ func _enforce_penalty(offender: Skater, ref: Referee, duration: float) -> void:
 		ref.target_pos = Vector2(1005.5, 509)
 
 
+func call_shot_through_net_penalty(offender: Skater, _goal_name: String, puck_pos: Vector2, duration: float = 30.0) -> void:
+	if is_practice or anim_manager == null or anim_manager.current_phase != AnimationManager.Phase.PLAYING:
+		return
+	if fight_controller != null and fight_controller.active:
+		return
+
+	cancel_delayed_penalty()
+
+	var penalized: Skater = offender
+	if penalized != null and (not is_instance_valid(penalized) or penalized.is_out_of_play()):
+		penalized = null
+	if penalized != null and is_extra_attacker(penalized):
+		var replacement: Skater = null
+		for s in get_tree().get_nodes_in_group("skaters"):
+			if s is Skater and s.home_team == penalized.home_team and not s.is_out_of_play() and not is_extra_attacker(s):
+				replacement = s
+				break
+		penalized = replacement
+
+	Globals.play_sound_at("Blip1", puck_pos, false)
+	if penalized != null and count_active_skaters(penalized.home_team) > 1:
+		penalized.penalty(duration, false)
+		show_banner("NO GOAL! PENALTY (SHOT THROUGH NET) on %s — 0:%02d" % [penalized.get_skater_display(), int(duration)], Color(1.0, 0.35, 0.2), 3.5)
+	else:
+		show_banner("NO GOAL! Illegal shot through the net!", Color(1.0, 0.35, 0.2), 3.0)
+
+	anim_manager.set_phase(AnimationManager.Phase.PRE_PENALTY_SKATE)
+	for ref in get_tree().get_nodes_in_group("referees"):
+		if ref is Referee and is_instance_valid(ref):
+			ref.anim_state = "skate_to"
+			ref.target_pos = Vector2(1005.5, 509)
+
+
 func _release_earliest_minor_penalty(penalized_home_team: bool) -> bool:
 	var best: Skater = null
 	var min_time: float = INF
@@ -804,8 +837,11 @@ func on_shootout_goalie_touch(goalie: Goalie) -> void:
 		shootout_goalie_touched = true
 
 
-func on_shootout_goal(goal_name: String) -> void:
+func on_shootout_goal(goal_name: String, through_net: bool = false) -> void:
 	if anim_manager == null or anim_manager.current_phase != AnimationManager.Phase.SHOOTOUT_ACTIVE:
+		return
+	if through_net:
+		conclude_shootout_attempt(false, "NO GOAL! Shot through the net!")
 		return
 	var valid_goal: bool = (shootout_turn_home and goal_name == "AwayGoal") or (not shootout_turn_home and goal_name == "HomeGoal")
 	conclude_shootout_attempt(valid_goal)
@@ -842,7 +878,7 @@ func step_shootout(delta: float) -> void:
 			return
 
 
-func conclude_shootout_attempt(scored: bool) -> void:
+func conclude_shootout_attempt(scored: bool, no_goal_banner: String = "") -> void:
 	if anim_manager == null or anim_manager.current_phase != AnimationManager.Phase.SHOOTOUT_ACTIVE:
 		return
 	if scored:
@@ -864,7 +900,8 @@ func conclude_shootout_attempt(scored: bool) -> void:
 		else:
 			shootout_away_results.append("X")
 		Globals.play_sound_at("Blip1", global_position, false)
-		show_banner("SAVED!" if shootout_goalie_touched else "NO GOAL!", Color(0.95, 0.35, 0.25), 2.0)
+		var miss_text: String = no_goal_banner if no_goal_banner != "" else ("SAVED!" if shootout_goalie_touched else "NO GOAL!")
+		show_banner(miss_text, Color(0.95, 0.35, 0.25), 2.0)
 
 	for p in get_tree().get_nodes_in_group("pucks"):
 		if p is Puck:

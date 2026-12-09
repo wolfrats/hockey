@@ -7,12 +7,17 @@ var reset_position: Vector2 = Vector2.ZERO
 var needs_reset: bool = false
 var block_all: int = 0
 var last_possessor: String = ""
+var last_possessor_skater: Skater = null
 var assist_possessor: String = ""
 var last_possessor_info: Dictionary = {}
 var assist_possessor_info: Dictionary = {}
 var possessor_team: bool = false
 var shot_on_goal_counted: bool = false
 var replay_possessed: bool = false
+
+var _net_entry_states: Dictionary = {}
+var _last_net_check_pos: Vector2 = Vector2.ZERO
+var _has_last_net_check_pos: bool = false
 
 const FAST_SHOT_MIN_DAMAGE_CHANCE: float = 0.35
 const FAST_SHOT_MAX_DAMAGE_CHANCE: float = 0.85
@@ -56,12 +61,40 @@ func home(target_pos: Vector2 = Vector2.INF) -> void:
 	self.angular_velocity = 0.0
 	shot_on_goal_counted = false
 	last_possessor = ""
+	last_possessor_skater = null
 	assist_possessor = ""
 	last_possessor_info = {}
 	assist_possessor_info = {}
 	_reset_shot_tracking()
+	_reset_net_tracking()
 	if has_node("Trail"):
 		$Trail.clear()
+
+func _reset_net_tracking() -> void:
+	_net_entry_states.clear()
+	_has_last_net_check_pos = false
+
+func _step_net_crossing_segment(from_pos: Vector2, to_pos: Vector2) -> void:
+	for goal in get_tree().get_nodes_in_group("goals"):
+		if goal != null and is_instance_valid(goal) and goal.has_method("evaluate_net_step"):
+			var goal_id: int = goal.get_instance_id()
+			var prev_state: int = int(_net_entry_states.get(goal_id, 0))
+			_net_entry_states[goal_id] = goal.evaluate_net_step(prev_state, from_pos, to_pos)
+
+func update_net_crossing() -> void:
+	var curr_pos: Vector2 = _get_body_collision_circle(self)["center"]
+	if _has_last_net_check_pos:
+		if _last_net_check_pos.distance_squared_to(curr_pos) < 0.0001:
+			return
+		_step_net_crossing_segment(_last_net_check_pos, curr_pos)
+	_last_net_check_pos = curr_pos
+	_has_last_net_check_pos = true
+
+func did_enter_goal_through_net(goal: Node) -> bool:
+	if goal == null or not is_instance_valid(goal):
+		return false
+	update_net_crossing()
+	return int(_net_entry_states.get(goal.get_instance_id(), 0)) == 2
 
 func _reset_shot_tracking() -> void:
 	shot_active = false
@@ -206,6 +239,11 @@ func _physics_process(delta: float) -> void:
 	var is_replay: bool = Globals.manager != null and Globals.manager.is_replay
 
 	if not is_replay:
+		if posessor == null and not freeze and colidable:
+			update_net_crossing()
+		elif posessor != null:
+			_has_last_net_check_pos = false
+
 		var expired_cooldowns: Array[int] = []
 		for skater_id in pass_through_cooldowns:
 			pass_through_cooldowns[skater_id] -= delta
@@ -290,6 +328,7 @@ func _build_possessor_info(skater: Skater) -> Dictionary:
 func refresh_current_possessor_info() -> void:
 	if posessor == null:
 		return
+	last_possessor_skater = posessor
 	var current_info: Dictionary = _build_possessor_info(posessor)
 	var current_name: String = str(current_info["player_label"])
 	var same_team: bool = (posessor.home_team == possessor_team) and not last_possessor_info.is_empty()
@@ -309,11 +348,13 @@ func assign_possessor(body: Skater) -> void:
 	var prev_possessor = posessor
 	needs_reset = false
 	_reset_shot_tracking()
+	_reset_net_tracking()
 
 	if posessor:
 		posessor.puck = null
 
 	posessor = body
+	last_possessor_skater = body
 	posessor.puck = self
 	var is_shootout_phase: bool = Globals.manager != null and Globals.manager.anim_manager != null and Globals.manager.anim_manager.current_phase == AnimationManager.Phase.SHOOTOUT_ACTIVE
 	if posessor.ghost == null and not is_shootout_phase:
@@ -383,6 +424,15 @@ func shoot(shooter, vector) -> bool:
 		return false
 	
 	refresh_current_possessor_info()
+	var shooter_skater: Skater = posessor
+	last_possessor_skater = shooter_skater
+	var shooter_col: Vector2 = _get_body_collision_circle(shooter_skater)["center"]
+	var puck_col: Vector2 = _get_body_collision_circle(self)["center"]
+	_reset_net_tracking()
+	_step_net_crossing_segment(shooter_col, puck_col)
+	_last_net_check_pos = puck_col
+	_has_last_net_check_pos = true
+
 	var shooter_home_team: bool = posessor.home_team
 	var shooter_name: String = posessor.get_player_name() if posessor.has_method("get_player_name") else last_possessor
 	needs_reset = false

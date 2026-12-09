@@ -20,8 +20,11 @@ var series_btn: Button = null
 @onready var body = %Body
 @onready var foot = %Foot
 
+func _get_league_team_count() -> int:
+	return mini(Globals.STANDARD_TEAM_COUNT, StatBook.TEAMS.size())
+
 func _ready() -> void:
-	team_idx = clampi(Globals.home_team_index, 0, StatBook.TEAMS.size() - 3)
+	team_idx = clampi(Globals.home_team_index, 0, _get_league_team_count() - 1)
 	Globals.period_length = TIME_MAP[2][1]
 
 	series_btn = Button.new()
@@ -55,12 +58,12 @@ func update_ui() -> void:
 func _on_prev_pressed() -> void:
 	team_idx -= 1
 	if team_idx < 0:
-		team_idx = StatBook.TEAMS.size() - 3 # skip non-league teams (Pinkertons, Bananas)
+		team_idx = _get_league_team_count() - 1 # skip non-league fun teams (Pinkertons onward)
 	update_ui()
 
 func _on_next_pressed() -> void:
 	team_idx += 1
-	if team_idx >= StatBook.TEAMS.size() - 2: # skip non-league teams (Pinkertons, Bananas)
+	if team_idx >= _get_league_team_count(): # skip non-league fun teams (Pinkertons onward)
 		team_idx = 0
 	update_ui()
 

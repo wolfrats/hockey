@@ -28,6 +28,7 @@ var home_swatch: ColorRect = null
 var away_swatch: ColorRect = null
 var home_badges_box: HBoxContainer = null
 var away_badges_box: HBoxContainer = null
+var fun_teams_btn: Button = null
 
 var slot_rows: Array[Dictionary] = []
 var joy_axis_state: Dictionary = {} # device_id -> {"x": int, "y": int}
@@ -211,12 +212,53 @@ func _build_board_ui() -> void:
 	for i in range(MAX_PLAYERS):
 		slot_rows.append(_create_player_slot_row(i))
 
+	# Fun Teams Option Strip
+	var options_panel := PanelContainer.new()
+	options_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	options_panel.add_theme_stylebox_override(
+		"panel",
+		_make_stylebox(Color(0.07, 0.10, 0.16, 0.90), Color(0.32, 0.42, 0.58, 0.8), 2, 9, 14, 6)
+	)
+	board_container.add_child(options_panel)
+
+	var options_hbox := HBoxContainer.new()
+	options_hbox.add_theme_constant_override("separation", 12)
+	options_panel.add_child(options_hbox)
+
+	var fun_text_col := VBoxContainer.new()
+	fun_text_col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	fun_text_col.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	fun_text_col.add_theme_constant_override("separation", 0)
+	options_hbox.add_child(fun_text_col)
+
+	var fun_title := Label.new()
+	fun_title.text = "Fun Teams"
+	fun_title.add_theme_font_size_override("font_size", 17)
+	fun_title.add_theme_color_override("font_color", Color(0.95, 0.97, 1.0))
+	fun_text_col.add_child(fun_title)
+
+	var fun_desc := Label.new()
+	fun_desc.text = "Include bonus teams past the 32 league teams (Pinkertons onward) in team selection"
+	fun_desc.add_theme_font_size_override("font_size", 12)
+	fun_desc.add_theme_color_override("font_color", Color(0.68, 0.77, 0.89))
+	fun_text_col.add_child(fun_desc)
+
+	fun_teams_btn = Button.new()
+	fun_teams_btn.text = "Fun Teams: OFF"
+	fun_teams_btn.custom_minimum_size = Vector2(180, 38)
+	fun_teams_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	fun_teams_btn.focus_mode = Control.FOCUS_NONE
+	fun_teams_btn.add_theme_font_size_override("font_size", 15)
+	fun_teams_btn.tooltip_text = "Enable or disable bonus teams (Pinkertons onward) in team selection"
+	fun_teams_btn.pressed.connect(_toggle_fun_teams)
+	options_hbox.add_child(fun_teams_btn)
+
 
 func _create_player_slot_row(slot_idx: int) -> Dictionary:
 	var pcol: Color = Globals.player_colors[slot_idx]
 
 	var panel := PanelContainer.new()
-	panel.custom_minimum_size = Vector2(0, 74)
+	panel.custom_minimum_size = Vector2(0, 68)
 	panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	board_container.add_child(panel)
 
@@ -477,6 +519,12 @@ func _toggle_player_auto_swap(slot_idx: int) -> void:
 	update_ui()
 
 
+func _toggle_fun_teams() -> void:
+	Globals.set_allow_fun_teams(not Globals.allow_fun_teams)
+	_play_ui_sound("Blip2")
+	update_ui()
+
+
 func _input(event: InputEvent) -> void:
 	# Handle Controls Rebind Modal first so nothing leaks to the board or Globals
 	if rebind_overlay != null and is_instance_valid(rebind_overlay):
@@ -539,7 +587,16 @@ func _input(event: InputEvent) -> void:
 				get_viewport().set_input_as_handled()
 				return
 
+		if ev_code == KEY_F:
+			_toggle_fun_teams()
+			get_viewport().set_input_as_handled()
+			return
+
 	elif event is InputEventJoypadButton and event.pressed and not event.is_echo():
+		if event.button_index == JOY_BUTTON_BACK:
+			_toggle_fun_teams()
+			get_viewport().set_input_as_handled()
+			return
 		var dev: int = event.device
 		var slot_idx: int = Globals.player_devices.find(dev)
 		if slot_idx == -1:
@@ -784,11 +841,33 @@ func update_ui() -> void:
 			else:
 				prompt_lbl.text = "Open Slot — Press A on a Gamepad to Join"
 
+	if fun_teams_btn != null:
+		if Globals.allow_fun_teams:
+			fun_teams_btn.text = "Fun Teams: ON"
+			_apply_button_styles(
+				fun_teams_btn,
+				Color(0.12, 0.30, 0.22, 0.92),
+				Color(0.16, 0.40, 0.29, 0.96),
+				Color(0.38, 0.78, 0.54, 0.9),
+				Color(0.88, 1.0, 0.92),
+				2, 7
+			)
+		else:
+			fun_teams_btn.text = "Fun Teams: OFF"
+			_apply_button_styles(
+				fun_teams_btn,
+				Color(0.14, 0.16, 0.22, 0.88),
+				Color(0.22, 0.25, 0.33, 0.94),
+				Color(0.38, 0.43, 0.54, 0.85),
+				Color(0.76, 0.80, 0.88),
+				1, 7
+			)
+
 	clear_button.disabled = Globals.player_devices.is_empty()
 	if kb1_joined:
-		footer_hint.text = "Keyboard: A/D (or Arrows) Home/Away • W/S Auto-Swap • Tab/R Controls • Backspace Leave  |  Gamepad: Stick/D-Pad • Y Swap • X Controls • B Leave • Start Done"
+		footer_hint.text = "Keyboard: A/D Home/Away • W/S Auto-Swap • Tab/R Controls • F Fun Teams • Backspace Leave  |  Gamepad: Stick/D-Pad • Y Swap • X Controls • Select Fun Teams • B Leave • Start Done"
 	else:
-		footer_hint.text = "Gamepad: Left/Right = Home/Away  •  Y / Up-Down = Auto-Swap  •  X = Controls  •  B = Leave  •  Start = Done  |  Esc = Done"
+		footer_hint.text = "Gamepad: Left/Right Home/Away • Y Auto-Swap • X Controls • Select Fun Teams • B Leave • Start Done  |  F = Fun Teams  •  Esc = Done"
 
 
 # ==============================================================================

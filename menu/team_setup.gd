@@ -33,6 +33,7 @@ var goalie_control: CheckBox = null
 
 func _ready() -> void:
 	Season.season_on = false
+	Globals.clamp_selected_teams()
 	home_idx = Globals.home_team_index
 	away_idx = Globals.away_team_index
 
@@ -170,26 +171,30 @@ func update_ui() -> void:
 	away_foot.color = away_team.get("away_foot_color", away_team["foot_color"])
 
 func _on_home_prev_pressed() -> void:
+	var team_count: int = Globals.get_selectable_team_count()
 	home_idx -= 1
 	if home_idx < 0:
-		home_idx = StatBook.TEAMS.size() - 1
+		home_idx = team_count - 1
 	update_ui()
 
 func _on_home_next_pressed() -> void:
+	var team_count: int = Globals.get_selectable_team_count()
 	home_idx += 1
-	if home_idx >= StatBook.TEAMS.size():
+	if home_idx >= team_count:
 		home_idx = 0
 	update_ui()
 
 func _on_away_prev_pressed() -> void:
+	var team_count: int = Globals.get_selectable_team_count()
 	away_idx -= 1
 	if away_idx < 0:
-		away_idx = StatBook.TEAMS.size() - 1
+		away_idx = team_count - 1
 	update_ui()
 
 func _on_away_next_pressed() -> void:
+	var team_count: int = Globals.get_selectable_team_count()
 	away_idx += 1
-	if away_idx >= StatBook.TEAMS.size():
+	if away_idx >= team_count:
 		away_idx = 0
 	update_ui()
 

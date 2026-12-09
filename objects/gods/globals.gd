@@ -142,8 +142,11 @@ const GAME_MODE_INFO: Array[Dictionary] = [
 	{"id": GameMode.SHOOTOUT_ONLY, "name": "Shootout Only", "short": "Shootout", "skaters": 5, "pucks": 1, "shootout_only": true, "desc": "Skip regulation and go straight to a shootout"},
 ]
 
+const STANDARD_TEAM_COUNT: int = 32
+
 var home_team_index: int = 0
 var away_team_index: int = 1
+var allow_fun_teams: bool = false
 var allow_goalie_control: bool = false
 var home_ai_difficulty: int = 0
 var away_ai_difficulty: int = 0
@@ -666,6 +669,30 @@ func clear_match_stats() -> void:
 	match_shootout_home = 0
 	match_shootout_away = 0
 	match_shootout_log.clear()
+
+func get_selectable_team_count() -> int:
+	if allow_fun_teams:
+		return StatBook.TEAMS.size()
+	return mini(STANDARD_TEAM_COUNT, StatBook.TEAMS.size())
+
+func clamp_selected_teams() -> bool:
+	var count: int = get_selectable_team_count()
+	if count <= 0:
+		return false
+	var changed: bool = false
+	if home_team_index < 0 or home_team_index >= count:
+		home_team_index = 0 if (away_team_index != 0 or count == 1) else 1
+		changed = true
+	if away_team_index < 0 or away_team_index >= count:
+		away_team_index = 1 if (home_team_index != 1 and count > 1) else 0
+		changed = true
+	return changed
+
+func set_allow_fun_teams(enabled: bool) -> void:
+	allow_fun_teams = enabled
+	if clamp_selected_teams():
+		update_team_textures()
+	save_settings()
 
 func get_active_game_mode() -> int:
 	if Season != null and Season.season_on:
@@ -1300,8 +1327,9 @@ func load_settings() -> void:
 		use_onscreen_controls = config.get_value(
 			"Settings", "use_onscreen_controls", DisplayServer.is_touchscreen_available()
 		)
-		home_team_index = config.get_value("Settings", "home_team_index", 0)
-		away_team_index = config.get_value("Settings", "away_team_index", 1)
+		allow_fun_teams = bool(config.get_value("Settings", "allow_fun_teams", false))
+		home_team_index = int(config.get_value("Settings", "home_team_index", 0))
+		away_team_index = int(config.get_value("Settings", "away_team_index", 1))
 		sfx_volume = clampf(float(config.get_value("Settings", "sfx_volume", 1.0)), 0.0, 1.0)
 		game_mode = clampi(int(config.get_value("Settings", "game_mode", GameMode.STANDARD_5V5)), 0, GAME_MODE_INFO.size() - 1)
 		ot_mode = clampi(int(config.get_value("Settings", "ot_mode", 2)), 0, 2)
@@ -1336,11 +1364,13 @@ func load_settings() -> void:
 									elif btype == "axis" and (code == JOY_AXIS_TRIGGER_LEFT or code == JOY_AXIS_TRIGGER_RIGHT):
 										merged[act] = {"type": "axis", "code": code}
 							joypad_bindings[dev_id] = merged
+	clamp_selected_teams()
 
 
 func save_settings() -> void:
 	var config = ConfigFile.new()
 	config.set_value("Settings", "use_onscreen_controls", use_onscreen_controls)
+	config.set_value("Settings", "allow_fun_teams", allow_fun_teams)
 	config.set_value("Settings", "home_team_index", home_team_index)
 	config.set_value("Settings", "away_team_index", away_team_index)
 	config.set_value("Settings", "sfx_volume", sfx_volume)
