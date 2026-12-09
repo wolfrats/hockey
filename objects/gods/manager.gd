@@ -86,12 +86,15 @@ var _replay_saved_goalies: Dictionary = {}
 var replay_exporter: ReplayExporter = null
 var replay_export_margin: MarginContainer = null
 var replay_export_panel: PanelContainer = null
-var replay_export_gif_btn: Button = null
-var replay_export_video_btn: Button = null
+var replay_export_btn_row: HBoxContainer = null
 var replay_export_cancel_btn: Button = null
 var replay_export_open_btn: Button = null
 var replay_export_status: Label = null
 var replay_export_progress: ProgressBar = null
+var replay_export_menu_root: Control = null
+var replay_export_menu_gif_btn: Button = null
+var replay_export_menu_video_btn: Button = null
+var replay_export_menu_cancel_btn: Button = null
 var _replay_last_export_dir: String = ""
 var _replay_capture_controlled: bool = false
 var _replay_realtime_record_pending: bool = false
@@ -361,6 +364,9 @@ func count_active_skaters(is_home: bool) -> int:
 
 
 func toggle_pause() -> void:
+	if is_replay_export_menu_open():
+		close_replay_export_menu()
+		return
 	if pause_menu == null:
 		return
 	if pause_menu.visible:
@@ -1297,6 +1303,30 @@ func is_exporting_replay() -> bool:
 	return replay_exporter != null and replay_exporter.is_exporting
 
 
+func is_replay_export_menu_open() -> bool:
+	return replay_export_menu_root != null and replay_export_menu_root.visible
+
+
+func open_replay_export_menu() -> void:
+	if not is_replay or replay_count <= 0 or is_exporting_replay():
+		return
+	if replay_export_menu_root == null:
+		_build_replay_export_menu()
+	if replay_export_menu_root == null:
+		return
+	replay_export_menu_root.visible = true
+	if replay_export_menu_gif_btn != null:
+		replay_export_menu_gif_btn.grab_focus()
+
+
+func close_replay_export_menu() -> void:
+	if replay_export_menu_root != null:
+		replay_export_menu_root.visible = false
+	var vp := get_viewport()
+	if vp != null:
+		vp.gui_release_focus()
+
+
 func is_replay_capture_controlled() -> bool:
 	return _replay_capture_controlled
 
@@ -1304,6 +1334,7 @@ func is_replay_capture_controlled() -> bool:
 func start_replay_export(format: String) -> void:
 	if not is_replay or replay_count <= 0 or replay_exporter == null or replay_exporter.is_exporting:
 		return
+	close_replay_export_menu()
 	replay_exporter.start_export(format)
 
 
@@ -1335,6 +1366,8 @@ func set_replay_export_ui_captured(hidden: bool) -> void:
 		replay_export_margin.visible = not hidden
 	if replay_skip_margin != null:
 		replay_skip_margin.visible = not hidden
+	if hidden and replay_export_menu_root != null:
+		replay_export_menu_root.visible = false
 
 
 func set_replay_capture_frame(prev_offset: int, target_offset: int) -> void:
@@ -1456,6 +1489,7 @@ func _build_replay_export_ui() -> void:
 	replay_export_panel = PanelContainer.new()
 	replay_export_panel.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	replay_export_panel.size_flags_vertical = Control.SIZE_SHRINK_END
+	replay_export_panel.visible = false
 	var style := StyleBoxFlat.new()
 	style.bg_color = Color(0.08, 0.10, 0.16, 0.88)
 	style.border_color = Color(0.78, 0.83, 0.92, 0.85)
@@ -1472,23 +1506,10 @@ func _build_replay_export_ui() -> void:
 	vbox.add_theme_constant_override("separation", 6)
 	replay_export_panel.add_child(vbox)
 
-	var btn_row := HBoxContainer.new()
-	btn_row.add_theme_constant_override("separation", 8)
-	vbox.add_child(btn_row)
-
-	replay_export_gif_btn = Button.new()
-	replay_export_gif_btn.text = "Save GIF (F9)"
-	replay_export_gif_btn.focus_mode = Control.FOCUS_NONE
-	replay_export_gif_btn.custom_minimum_size = Vector2(120, 34)
-	replay_export_gif_btn.pressed.connect(_on_export_gif_pressed)
-	btn_row.add_child(replay_export_gif_btn)
-
-	replay_export_video_btn = Button.new()
-	replay_export_video_btn.text = "Save Video (F10)"
-	replay_export_video_btn.focus_mode = Control.FOCUS_NONE
-	replay_export_video_btn.custom_minimum_size = Vector2(138, 34)
-	replay_export_video_btn.pressed.connect(_on_export_video_pressed)
-	btn_row.add_child(replay_export_video_btn)
+	replay_export_btn_row = HBoxContainer.new()
+	replay_export_btn_row.add_theme_constant_override("separation", 8)
+	replay_export_btn_row.visible = false
+	vbox.add_child(replay_export_btn_row)
 
 	replay_export_cancel_btn = Button.new()
 	replay_export_cancel_btn.text = "Cancel"
@@ -1496,7 +1517,7 @@ func _build_replay_export_ui() -> void:
 	replay_export_cancel_btn.custom_minimum_size = Vector2(78, 34)
 	replay_export_cancel_btn.visible = false
 	replay_export_cancel_btn.pressed.connect(_on_export_cancel_pressed)
-	btn_row.add_child(replay_export_cancel_btn)
+	replay_export_btn_row.add_child(replay_export_cancel_btn)
 
 	replay_export_open_btn = Button.new()
 	replay_export_open_btn.text = "Open Folder"
@@ -1504,7 +1525,7 @@ func _build_replay_export_ui() -> void:
 	replay_export_open_btn.custom_minimum_size = Vector2(110, 34)
 	replay_export_open_btn.visible = false
 	replay_export_open_btn.pressed.connect(_on_export_open_folder_pressed)
-	btn_row.add_child(replay_export_open_btn)
+	replay_export_btn_row.add_child(replay_export_open_btn)
 
 	replay_export_progress = ProgressBar.new()
 	replay_export_progress.min_value = 0.0
@@ -1521,11 +1542,94 @@ func _build_replay_export_ui() -> void:
 	vbox.add_child(replay_export_status)
 
 
-func _on_export_gif_pressed() -> void:
+func _build_replay_export_menu() -> void:
+	if ui_layer == null or replay_export_menu_root != null:
+		return
+	replay_export_menu_root = Control.new()
+	replay_export_menu_root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	replay_export_menu_root.theme = preload("res://menu/theme.tres")
+	replay_export_menu_root.visible = false
+	ui_layer.add_child(replay_export_menu_root)
+
+	var dim := ColorRect.new()
+	dim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	dim.color = Color(0.0, 0.0, 0.0, 0.58)
+	dim.gui_input.connect(_on_replay_export_menu_backdrop_input)
+	replay_export_menu_root.add_child(dim)
+
+	var center := CenterContainer.new()
+	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	replay_export_menu_root.add_child(center)
+
+	var panel := PanelContainer.new()
+	panel.custom_minimum_size = Vector2(420, 0)
+	var style := StyleBoxFlat.new()
+	style.bg_color = Color(0.10, 0.13, 0.19, 0.96)
+	style.border_color = Color(0.85, 0.88, 0.95, 0.9)
+	style.set_border_width_all(3)
+	style.set_corner_radius_all(10)
+	style.content_margin_left = 26
+	style.content_margin_right = 26
+	style.content_margin_top = 22
+	style.content_margin_bottom = 22
+	panel.add_theme_stylebox_override("panel", style)
+	center.add_child(panel)
+
+	var vbox := VBoxContainer.new()
+	vbox.add_theme_constant_override("separation", 12)
+	panel.add_child(vbox)
+
+	var title := Label.new()
+	title.text = "EXPORT REPLAY"
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	title.add_theme_font_size_override("font_size", 32)
+	vbox.add_child(title)
+
+	var subtitle := Label.new()
+	subtitle.text = "Choose how to save this replay:"
+	subtitle.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	subtitle.add_theme_font_size_override("font_size", 16)
+	subtitle.add_theme_color_override("font_color", Color(0.80, 0.86, 0.95))
+	vbox.add_child(subtitle)
+
+	replay_export_menu_gif_btn = Button.new()
+	replay_export_menu_gif_btn.text = "Save as GIF"
+	replay_export_menu_gif_btn.custom_minimum_size = Vector2(0, 46)
+	replay_export_menu_gif_btn.pressed.connect(_on_replay_export_menu_gif_pressed)
+	vbox.add_child(replay_export_menu_gif_btn)
+
+	replay_export_menu_video_btn = Button.new()
+	replay_export_menu_video_btn.text = "Save as Video"
+	replay_export_menu_video_btn.custom_minimum_size = Vector2(0, 46)
+	replay_export_menu_video_btn.pressed.connect(_on_replay_export_menu_video_pressed)
+	vbox.add_child(replay_export_menu_video_btn)
+
+	replay_export_menu_cancel_btn = Button.new()
+	replay_export_menu_cancel_btn.text = "Cancel"
+	replay_export_menu_cancel_btn.custom_minimum_size = Vector2(0, 42)
+	replay_export_menu_cancel_btn.pressed.connect(close_replay_export_menu)
+	vbox.add_child(replay_export_menu_cancel_btn)
+
+	replay_export_menu_gif_btn.focus_neighbor_top = replay_export_menu_gif_btn.get_path_to(replay_export_menu_cancel_btn)
+	replay_export_menu_gif_btn.focus_neighbor_bottom = replay_export_menu_gif_btn.get_path_to(replay_export_menu_video_btn)
+	replay_export_menu_video_btn.focus_neighbor_top = replay_export_menu_video_btn.get_path_to(replay_export_menu_gif_btn)
+	replay_export_menu_video_btn.focus_neighbor_bottom = replay_export_menu_video_btn.get_path_to(replay_export_menu_cancel_btn)
+	replay_export_menu_cancel_btn.focus_neighbor_top = replay_export_menu_cancel_btn.get_path_to(replay_export_menu_video_btn)
+	replay_export_menu_cancel_btn.focus_neighbor_bottom = replay_export_menu_cancel_btn.get_path_to(replay_export_menu_gif_btn)
+
+
+func _on_replay_export_menu_backdrop_input(event: InputEvent) -> void:
+	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+		close_replay_export_menu()
+		get_viewport().set_input_as_handled()
+
+
+func _on_replay_export_menu_gif_pressed() -> void:
 	start_replay_export("gif")
 
 
-func _on_export_video_pressed() -> void:
+func _on_replay_export_menu_video_pressed() -> void:
 	start_replay_export("video")
 
 
@@ -1540,14 +1644,14 @@ func _on_export_open_folder_pressed() -> void:
 
 
 func _on_replay_export_status_changed(text: String, progress: float, busy: bool) -> void:
-	if replay_export_gif_btn != null:
-		replay_export_gif_btn.disabled = busy
-	if replay_export_video_btn != null:
-		replay_export_video_btn.disabled = busy
 	if replay_export_cancel_btn != null:
 		replay_export_cancel_btn.visible = busy
 	if replay_export_open_btn != null and busy:
 		replay_export_open_btn.visible = false
+	if replay_export_btn_row != null:
+		var has_btn: bool = (replay_export_cancel_btn != null and replay_export_cancel_btn.visible) \
+			or (replay_export_open_btn != null and replay_export_open_btn.visible)
+		replay_export_btn_row.visible = has_btn
 	if replay_export_progress != null:
 		replay_export_progress.visible = busy
 		replay_export_progress.value = clampf(progress * 100.0, 0.0, 100.0)
@@ -1555,13 +1659,11 @@ func _on_replay_export_status_changed(text: String, progress: float, busy: bool)
 		replay_export_status.text = text
 		replay_export_status.visible = (text != "")
 		replay_export_status.add_theme_color_override("font_color", Color(0.92, 0.95, 1.0))
+	if replay_export_panel != null:
+		replay_export_panel.visible = busy or (text != "")
 
 
 func _on_replay_export_finished(success: bool, message: String, saved_dir: String) -> void:
-	if replay_export_gif_btn != null:
-		replay_export_gif_btn.disabled = false
-	if replay_export_video_btn != null:
-		replay_export_video_btn.disabled = false
 	if replay_export_cancel_btn != null:
 		replay_export_cancel_btn.visible = false
 	if replay_export_progress != null:
@@ -1574,8 +1676,13 @@ func _on_replay_export_finished(success: bool, message: String, saved_dir: Strin
 			Color(0.45, 0.95, 0.55) if success else Color(1.0, 0.55, 0.45)
 		)
 	_replay_last_export_dir = saved_dir
+	var show_open: bool = success and saved_dir != "" and not OS.has_feature("web")
 	if replay_export_open_btn != null:
-		replay_export_open_btn.visible = success and saved_dir != "" and not OS.has_feature("web")
+		replay_export_open_btn.visible = show_open
+	if replay_export_btn_row != null:
+		replay_export_btn_row.visible = show_open
+	if replay_export_panel != null:
+		replay_export_panel.visible = (message != "") or show_open
 
 
 func _apply_replay_frame(frame_data: Dictionary, snap_interpolation: bool = false) -> void:
@@ -1691,6 +1798,7 @@ func start_replay() -> void:
 		replay_skip_container.add_theme_constant_override("separation", 12)
 		replay_skip_margin.add_child(replay_skip_container)
 	_build_replay_export_ui()
+	_build_replay_export_menu()
 	update_replay_skip_ui()
 
 
@@ -1772,12 +1880,17 @@ func stop_replay() -> void:
 		replay_export_margin.queue_free()
 		replay_export_margin = null
 		replay_export_panel = null
-		replay_export_gif_btn = null
-		replay_export_video_btn = null
+		replay_export_btn_row = null
 		replay_export_cancel_btn = null
 		replay_export_open_btn = null
 		replay_export_status = null
 		replay_export_progress = null
+	if replay_export_menu_root:
+		replay_export_menu_root.queue_free()
+		replay_export_menu_root = null
+		replay_export_menu_gif_btn = null
+		replay_export_menu_video_btn = null
+		replay_export_menu_cancel_btn = null
 
 
 func _physics_process(_delta: float) -> void:

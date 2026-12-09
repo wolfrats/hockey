@@ -22,11 +22,15 @@ enum Phase {
 	SHOOTOUT_RESULT
 }
 
+const GRAB_ONLY_ACTIONS: Array[String] = ["grab"]
+const REPLAY_SKIP_KB2_ACTIONS: Array[String] = ["shoot", "pass", "check", "sprint", "swap"]
+
 var lights: Node
 var current_phase: Phase = Phase.PRE_GAME_SKATE
 var phase_timer: float = 0.0
 var manager: Node = null
 var scoring_team_home: bool = false
+var _replay_grab_axis_latched: Dictionary = {}
 
 func _ready() -> void:
 	manager = get_parent()
@@ -51,6 +55,26 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	if not manager:
 		return
+
+	var menu_open: bool = manager.has_method("is_replay_export_menu_open") and manager.is_replay_export_menu_open()
+	if menu_open:
+		if event.is_action_pressed("ui_cancel") \
+				or (event is InputEventJoypadButton and event.pressed and not event.is_echo() and event.button_index == JOY_BUTTON_B) \
+				or _is_replay_grab_event(event):
+			if manager.has_method("close_replay_export_menu"):
+				manager.close_replay_export_menu()
+			get_viewport().set_input_as_handled()
+		elif event.is_action_pressed("skate_up") or event.is_action_pressed("skate_down"):
+			var focused := get_viewport().gui_get_focus_owner()
+			if focused != null:
+				var neighbor_path: NodePath = focused.focus_neighbor_top if event.is_action_pressed("skate_up") else focused.focus_neighbor_bottom
+				if not neighbor_path.is_empty():
+					var next_ctrl := focused.get_node_or_null(neighbor_path) as Control
+					if next_ctrl != null:
+						next_ctrl.grab_focus()
+						get_viewport().set_input_as_handled()
+		return
+
 	if event.is_action_pressed("ui_cancel"):
 		return
 	if event is InputEventKey and event.pressed and not event.is_echo():
@@ -65,18 +89,25 @@ func _unhandled_input(event: InputEvent) -> void:
 	if manager.has_method("is_exporting_replay") and manager.is_exporting_replay():
 		return
 
+	if _is_replay_grab_event(event):
+		if manager.has_method("open_replay_export_menu"):
+			manager.open_replay_export_menu()
+		get_viewport().set_input_as_handled()
+		return
+	if event is InputEventJoypadMotion and _is_device_grab_axis(event.device, event.axis):
+		return
+
 	var skip_device_id: int = -1
 	if event is InputEventJoypadButton and event.pressed and not event.is_echo():
 		skip_device_id = event.device
 	elif event is InputEventJoypadMotion and (event.axis == JOY_AXIS_TRIGGER_LEFT or event.axis == JOY_AXIS_TRIGGER_RIGHT) and event.axis_value > 0.55:
 		skip_device_id = event.device
 	elif not (event is InputEventJoypadButton) and not (event is InputEventJoypadMotion):
-		if Globals.player_devices.has(Globals.DEVICE_KEYBOARD_2) and Globals.is_keyboard_action_event(Globals.DEVICE_KEYBOARD_2, event):
+		if Globals.player_devices.has(Globals.DEVICE_KEYBOARD_2) and Globals.is_keyboard_action_event(Globals.DEVICE_KEYBOARD_2, event, REPLAY_SKIP_KB2_ACTIONS):
 			skip_device_id = Globals.DEVICE_KEYBOARD_2
 		elif event.is_action_pressed("ui_accept") or event.is_action_pressed("pass") \
 				or event.is_action_pressed("shoot") or event.is_action_pressed("swap") \
-				or event.is_action_pressed("check") or event.is_action_pressed("grab") \
-				or event.is_action_pressed("sprint"):
+				or event.is_action_pressed("check") or event.is_action_pressed("sprint"):
 			skip_device_id = Globals.DEVICE_KEYBOARD_1
 
 	if skip_device_id != -1 and manager.has_method("mark_player_replay_skip"):
@@ -84,6 +115,38 @@ func _unhandled_input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 		if all_skipped:
 			_finish_replay()
+
+func _is_device_grab_axis(device_id: int, axis: int) -> bool:
+	if device_id < 0:
+		return false
+	var b: Dictionary = Globals.get_joypad_bindings(device_id).get("grab", {})
+	return str(b.get("type", "button")) == "axis" and int(b.get("code", -1)) == axis
+
+func _is_replay_grab_event(event: InputEvent) -> bool:
+	if event is InputEventAction and event.is_action_pressed("grab"):
+		return true
+	if manager == null or not manager.has_method("get_active_players"):
+		return false
+	for p in manager.get_active_players():
+		var dev: int = p.device_id
+		if dev == Globals.DEVICE_KEYBOARD_1 or dev == Globals.DEVICE_KEYBOARD_2:
+			if Globals.is_keyboard_action_event(dev, event, GRAB_ONLY_ACTIONS):
+				return true
+		elif dev >= 0:
+			var b: Dictionary = Globals.get_joypad_bindings(dev).get("grab", {})
+			var btype: String = str(b.get("type", "button"))
+			var code: int = int(b.get("code", -1))
+			if btype == "button":
+				if event is InputEventJoypadButton and event.device == dev and event.pressed and not event.is_echo() and event.button_index == code:
+					return true
+			elif btype == "axis":
+				if event is InputEventJoypadMotion and event.device == dev and event.axis == code:
+					if event.axis_value <= 0.30:
+						_replay_grab_axis_latched[dev] = false
+					elif event.axis_value > 0.55 and not _replay_grab_axis_latched.get(dev, false):
+						_replay_grab_axis_latched[dev] = true
+						return true
+	return false
 
 func _finish_replay() -> void:
 	if manager and manager.has_method("stop_replay"):
@@ -158,8 +221,11 @@ func _process(delta: float) -> void:
 			if phase_timer <= 0:
 				set_phase(Phase.REPLAY)
 		Phase.REPLAY:
-			var exporting: bool = manager != null and manager.has_method("is_exporting_replay") and manager.is_exporting_replay()
-			if not exporting and manager and manager.has_method("are_all_players_skipping_replay") \
+			var exporting_or_menu: bool = manager != null and (
+				(manager.has_method("is_exporting_replay") and manager.is_exporting_replay())
+				or (manager.has_method("is_replay_export_menu_open") and manager.is_replay_export_menu_open())
+			)
+			if not exporting_or_menu and manager and manager.has_method("are_all_players_skipping_replay") \
 					and manager.are_all_players_skipping_replay():
 				_finish_replay()
 		Phase.POST_PERIOD_SKATE_OUT:
@@ -279,6 +345,7 @@ func set_phase(new_phase: Phase) -> void:
 					s.anim_state = "lerping"
 
 		Phase.REPLAY:
+			_replay_grab_axis_latched.clear()
 			if manager and manager.has_method("start_replay"):
 				manager.start_replay()
 
