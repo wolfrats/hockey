@@ -123,6 +123,7 @@ func _physics_process(_delta: float) -> void:
 				or phase == AnimationManager.Phase.SHOOTOUT_RESULT:
 			hide_indicator = true
 		if phase == AnimationManager.Phase.FIGHT \
+				or phase == AnimationManager.Phase.REPLAY \
 				or phase == AnimationManager.Phase.INTERMISSION_MITES \
 				or phase == AnimationManager.Phase.SHOOTOUT_SETUP \
 				or phase == AnimationManager.Phase.SHOOTOUT_ACTIVE \

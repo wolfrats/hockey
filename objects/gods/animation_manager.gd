@@ -53,6 +53,17 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	if event.is_action_pressed("ui_cancel"):
 		return
+	if event is InputEventKey and event.pressed and not event.is_echo():
+		if event.keycode == KEY_F9 and manager.has_method("start_replay_export"):
+			manager.start_replay_export("gif")
+			get_viewport().set_input_as_handled()
+			return
+		elif event.keycode == KEY_F10 and manager.has_method("start_replay_export"):
+			manager.start_replay_export("video")
+			get_viewport().set_input_as_handled()
+			return
+	if manager.has_method("is_exporting_replay") and manager.is_exporting_replay():
+		return
 
 	var skip_device_id: int = -1
 	if event is InputEventJoypadButton and event.pressed and not event.is_echo():
@@ -147,7 +158,8 @@ func _process(delta: float) -> void:
 			if phase_timer <= 0:
 				set_phase(Phase.REPLAY)
 		Phase.REPLAY:
-			if manager and manager.has_method("are_all_players_skipping_replay") \
+			var exporting: bool = manager != null and manager.has_method("is_exporting_replay") and manager.is_exporting_replay()
+			if not exporting and manager and manager.has_method("are_all_players_skipping_replay") \
 					and manager.are_all_players_skipping_replay():
 				_finish_replay()
 		Phase.POST_PERIOD_SKATE_OUT:

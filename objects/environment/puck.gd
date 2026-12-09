@@ -328,9 +328,20 @@ func _physics_process(delta: float) -> void:
 				_has_prev_collision_pos = true
 				_prev_speed = current_speed
 
-	if _trail != null:
+	var capture_controlled: bool = Globals.manager != null and Globals.manager.has_method("is_replay_capture_controlled") and Globals.manager.is_replay_capture_controlled()
+	if _trail != null and not capture_controlled:
 		var is_possessed: bool = (posessor != null) or (is_replay and replay_possessed)
 		_trail.step_physics(delta, get_visual_position(), linear_velocity, is_possessed, is_replay, is_visible_in_tree(), needs_reset)
+
+
+func clear_trail() -> void:
+	if _trail != null:
+		_trail.clear()
+
+
+func step_replay_trail(delta: float) -> void:
+	if _trail != null:
+		_trail.step_physics(delta, get_visual_position(), linear_velocity, replay_possessed, true, is_visible_in_tree(), false)
 			
 func _build_possessor_info(skater: Skater) -> Dictionary:
 	var current_name: String = "Home AI" if skater.home_team else "Away AI"

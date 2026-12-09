@@ -71,6 +71,8 @@ func set_bench_skater_profile(slot_index: int, profile: Dictionary) -> void:
 
 
 func _on_bench_body_entered(body: Node2D) -> void:
+	if Globals.manager != null and Globals.manager.is_replay:
+		return
 	if not body is Skater and not body is Goalie:
 		return
 

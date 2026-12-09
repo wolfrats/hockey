@@ -90,7 +90,7 @@ func return_to_net() -> void:
 		extra_attacker = null
 
 func _ready() -> void:
-	# add_to_group("skaters")
+	add_to_group("goalies")
 	home_x = global_position.x
 	prev_position = global_position
 	var team_index: int = Globals.home_team_index if home_team else Globals.away_team_index
@@ -110,6 +110,8 @@ func _ready() -> void:
 
 # Called every frame. 'delta' is the elapsed time since the previous frame.
 func _process(delta: float) -> void:
+	if Globals.manager != null and Globals.manager.is_replay:
+		return
 	var anim_name: String = "Stand"
 	var region_x: float = 0.0
 	if block_timer > 0:
@@ -147,6 +149,8 @@ func _process(delta: float) -> void:
 			sprite.texture = target_tex
 	prev_position = global_position
 func _physics_process(delta: float) -> void:
+	if Globals.manager != null and Globals.manager.is_replay:
+		return
 	if ghost:
 		ghost.handle(delta, self)
 	else:
@@ -244,6 +248,10 @@ func shoot(dir: Vector2, power: float, inaccuracy_modifier: float = 1) -> void:
 			shake_tween.tween_property(camera, "offset", Vector2.ZERO, 0.05)
 
 func _integrate_forces(state: PhysicsDirectBodyState2D) -> void:
+	if Globals.manager != null and Globals.manager.is_replay:
+		state.linear_velocity = Vector2.ZERO
+		state.angular_velocity = 0.0
+		return
 	if needs_reset:
 		var trans = state.get_transform()
 		trans.origin = Vector2(home_x, (min_y + max_y) / 2.0)

@@ -963,6 +963,10 @@ func shoot(dir: Vector2, power: float, inaccuracy_modifier: float = 1) -> void:
 			shake_tween.tween_property(camera, "offset", Vector2.ZERO, 0.05)
 
 func _integrate_forces(state: PhysicsDirectBodyState2D) -> void:
+	if Globals.manager != null and Globals.manager.is_replay:
+		state.linear_velocity = Vector2.ZERO
+		state.angular_velocity = 0.0
+		return
 	if ot_benched:
 		state.linear_velocity = Vector2.ZERO
 		state.angular_velocity = 0

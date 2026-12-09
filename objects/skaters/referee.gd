@@ -103,6 +103,8 @@ func shake() -> void:
 	shake_tween.tween_property($Sprite, "position", Vector2.ZERO, 0.05)
 
 func _physics_process(delta: float) -> void:
+	if Globals.manager != null and Globals.manager.is_replay:
+		return
 	if anim_state == "fighting":
 		linear_damp = 0.0
 		if sight_polygon:
@@ -239,6 +241,10 @@ func is_in_cone(point: Vector2) -> bool:
 	return abs(angle_to_point) <= cone_angle / 2.0
 
 func _integrate_forces(state: PhysicsDirectBodyState2D) -> void:
+	if Globals.manager != null and Globals.manager.is_replay:
+		state.linear_velocity = Vector2.ZERO
+		state.angular_velocity = 0.0
+		return
 	if anim_state == "fighting":
 		state.angular_velocity = 0
 		return

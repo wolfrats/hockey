@@ -9,6 +9,7 @@ const PUCK_SCENE = preload("res://objects/environment/puck.tscn")
 const PAUSE_MENU_SCRIPT = preload("res://objects/gods/pause_menu.gd")
 const FIGHT_CONTROLLER_SCRIPT = preload("res://objects/gods/fight_controller.gd")
 const MITES_CONTROLLER_SCRIPT = preload("res://objects/gods/mites_controller.gd")
+const REPLAY_EXPORTER_SCRIPT = preload("res://objects/gods/replay_exporter.gd")
 
 @export var is_practice: bool = false
 var home_score: int = 0
@@ -81,6 +82,19 @@ var replay_label: Label = null
 var replay_skip_margin: MarginContainer = null
 var replay_skip_container: HBoxContainer = null
 var replay_skipped_devices: Dictionary = {}
+var _replay_saved_goalies: Dictionary = {}
+var replay_exporter: ReplayExporter = null
+var replay_export_margin: MarginContainer = null
+var replay_export_panel: PanelContainer = null
+var replay_export_gif_btn: Button = null
+var replay_export_video_btn: Button = null
+var replay_export_cancel_btn: Button = null
+var replay_export_open_btn: Button = null
+var replay_export_status: Label = null
+var replay_export_progress: ProgressBar = null
+var _replay_last_export_dir: String = ""
+var _replay_capture_controlled: bool = false
+var _replay_realtime_record_pending: bool = false
 
 # Cached scene references & crowd pooling
 var goalies: Array[Goalie] = []
@@ -159,6 +173,11 @@ func _ready() -> void:
 		add_child(fight_controller)
 		mites_controller = MITES_CONTROLLER_SCRIPT.new()
 		add_child(mites_controller)
+		replay_exporter = REPLAY_EXPORTER_SCRIPT.new()
+		replay_exporter.manager = self
+		add_child(replay_exporter)
+		replay_exporter.status_changed.connect(_on_replay_export_status_changed)
+		replay_exporter.export_finished.connect(_on_replay_export_finished)
 		time_remaining = Globals.period_length
 		setup_ui()
 		Globals.clear_match_stats()
@@ -1166,111 +1185,481 @@ func _process(delta: float) -> void:
 
 	# Update Camera Position & Zoom
 	if main_camera:
-		var target_pos = Vector2.ZERO
-		var target_zoom = Vector2.ONE
-
-		if fight_controller != null and fight_controller.active:
-			target_pos = fight_controller.center_pos
-			target_zoom = Vector2(1.25, 1.25)
-		elif anim_manager != null and (
-			anim_manager.current_phase == AnimationManager.Phase.POST_PERIOD_SKATE_OUT
-			or anim_manager.current_phase == AnimationManager.Phase.POST_PERIOD_WAIT
-			or anim_manager.current_phase == AnimationManager.Phase.INTERMISSION_MITES
-			or anim_manager.current_phase == AnimationManager.Phase.PRE_PERIOD_SKATE
-			or anim_manager.current_phase == AnimationManager.Phase.PRE_PERIOD_LERP
-		):
-			target_pos = Vector2(1005.5, 509.0)
-		elif shootout_active and shootout_shooter != null and is_instance_valid(shootout_shooter):
-			var goal_x: float = 1710.0 if shootout_turn_home else 301.0
-			target_pos = shootout_shooter.global_position.lerp(Vector2(goal_x, 509.0), 0.3)
+		if is_replay and replay_count > 0 and replay_index >= 0 and replay_index < replay_buffer.size() and replay_buffer[replay_index].has("_camera"):
+			var cam_data: Dictionary = replay_buffer[replay_index]["_camera"]
+			main_camera.global_position = cam_data["position"]
+			main_camera.zoom = cam_data["zoom"]
 		else:
-			var human_pos := Vector2.ZERO
-			var human_count: int = 0
-			var human_puck: Puck = null
-			if _team1_node != null:
-				for skater in _team1_node.get_children():
-					if skater.ghost != null:
-						human_pos += skater.global_position
-						human_count += 1
-						if skater is Skater and skater.puck != null and is_instance_valid(skater.puck):
-							human_puck = skater.puck
-			if _team2_node != null:
-				for skater in _team2_node.get_children():
-					if skater.ghost != null:
-						human_pos += skater.global_position
-						human_count += 1
-						if skater is Skater and skater.puck != null and is_instance_valid(skater.puck):
-							human_puck = skater.puck
-			for g in goalies:
-				if is_instance_valid(g) and g.ghost != null:
-					human_pos += g.global_position
-					human_count += 1
-			if human_count > 0:
-				human_pos /= float(human_count)
+			var target_pos = Vector2.ZERO
+			var target_zoom = Vector2.ONE
 
-			var visible_pucks: Array[Puck] = []
-			if _pucks_node != null:
-				for p in _pucks_node.get_children():
-					if p is Puck and p.visible:
-						visible_pucks.append(p)
+			if fight_controller != null and fight_controller.active:
+				target_pos = fight_controller.center_pos
+				target_zoom = Vector2(1.25, 1.25)
+			elif anim_manager != null and (
+				anim_manager.current_phase == AnimationManager.Phase.POST_PERIOD_SKATE_OUT
+				or anim_manager.current_phase == AnimationManager.Phase.POST_PERIOD_WAIT
+				or anim_manager.current_phase == AnimationManager.Phase.INTERMISSION_MITES
+				or anim_manager.current_phase == AnimationManager.Phase.PRE_PERIOD_SKATE
+				or anim_manager.current_phase == AnimationManager.Phase.PRE_PERIOD_LERP
+			):
+				target_pos = Vector2(1005.5, 509.0)
+			elif shootout_active and shootout_shooter != null and is_instance_valid(shootout_shooter):
+				var goal_x: float = 1710.0 if shootout_turn_home else 301.0
+				target_pos = shootout_shooter.global_position.lerp(Vector2(goal_x, 509.0), 0.3)
+			else:
+				var human_pos := Vector2.ZERO
+				var human_count: int = 0
+				var human_puck: Puck = null
+				if _team1_node != null:
+					for skater in _team1_node.get_children():
+						if skater.ghost != null:
+							human_pos += skater.global_position
+							human_count += 1
+							if skater is Skater and skater.puck != null and is_instance_valid(skater.puck):
+								human_puck = skater.puck
+				if _team2_node != null:
+					for skater in _team2_node.get_children():
+						if skater.ghost != null:
+							human_pos += skater.global_position
+							human_count += 1
+							if skater is Skater and skater.puck != null and is_instance_valid(skater.puck):
+								human_puck = skater.puck
+				for g in goalies:
+					if is_instance_valid(g) and g.ghost != null:
+						human_pos += g.global_position
+						human_count += 1
+				if human_count > 0:
+					human_pos /= float(human_count)
 
-			if human_count > 0:
-				if visible_pucks.is_empty():
-					target_pos = human_pos
-				elif visible_pucks.size() == 1:
-					target_pos = (human_pos + visible_pucks[0].global_position) * 0.5
+				var visible_pucks: Array[Puck] = []
+				if _pucks_node != null:
+					for p in _pucks_node.get_children():
+						if p is Puck and p.visible:
+							visible_pucks.append(p)
+
+				if human_count > 0:
+					if visible_pucks.is_empty():
+						target_pos = human_pos
+					elif visible_pucks.size() == 1:
+						target_pos = (human_pos + visible_pucks[0].global_position) * 0.5
+					else:
+						var primary_puck: Puck = human_puck if (human_puck != null and human_puck.visible) else visible_pucks[0]
+						if human_puck == null or not human_puck.visible:
+							var min_d: float = INF
+							for vp in visible_pucks:
+								var d: float = human_pos.distance_squared_to(vp.global_position)
+								if d < min_d:
+									min_d = d
+									primary_puck = vp
+						if is_practice:
+							target_pos = (human_pos + primary_puck.global_position) * 0.5
+						else:
+							var puck_mid := Vector2.ZERO
+							for vp in visible_pucks:
+								puck_mid += vp.global_position
+							puck_mid /= float(visible_pucks.size())
+							target_pos = human_pos.lerp(primary_puck.global_position, 0.45).lerp(puck_mid, 0.15)
+							var spread: float = visible_pucks[0].global_position.distance_to(visible_pucks[1].global_position)
+							var zoom_val: float = clampf(lerpf(1.0, 0.88, clampf((spread - 250.0) / 800.0, 0.0, 1.0)), 0.88, 1.0)
+							target_zoom = Vector2(zoom_val, zoom_val)
 				else:
-					var primary_puck: Puck = human_puck if (human_puck != null and human_puck.visible) else visible_pucks[0]
-					if human_puck == null or not human_puck.visible:
-						var min_d: float = INF
-						for vp in visible_pucks:
-							var d: float = human_pos.distance_squared_to(vp.global_position)
-							if d < min_d:
-								min_d = d
-								primary_puck = vp
-					if is_practice:
-						target_pos = (human_pos + primary_puck.global_position) * 0.5
+					if visible_pucks.is_empty():
+						target_pos = Vector2(1005.5, 509.0)
 					else:
 						var puck_mid := Vector2.ZERO
 						for vp in visible_pucks:
 							puck_mid += vp.global_position
-						puck_mid /= float(visible_pucks.size())
-						target_pos = human_pos.lerp(primary_puck.global_position, 0.45).lerp(puck_mid, 0.15)
-						var spread: float = visible_pucks[0].global_position.distance_to(visible_pucks[1].global_position)
-						var zoom_val: float = clampf(lerpf(1.0, 0.88, clampf((spread - 250.0) / 800.0, 0.0, 1.0)), 0.88, 1.0)
-						target_zoom = Vector2(zoom_val, zoom_val)
-			else:
-				if visible_pucks.is_empty():
-					target_pos = Vector2(1005.5, 509.0)
-				else:
-					var puck_mid := Vector2.ZERO
-					for vp in visible_pucks:
-						puck_mid += vp.global_position
-					target_pos = puck_mid / float(visible_pucks.size())
-					if visible_pucks.size() > 1:
-						var spread: float = visible_pucks[0].global_position.distance_to(visible_pucks[1].global_position)
-						var zoom_val: float = clampf(lerpf(1.0, 0.86, clampf((spread - 250.0) / 800.0, 0.0, 1.0)), 0.86, 1.0)
-						target_zoom = Vector2(zoom_val, zoom_val)
+						target_pos = puck_mid / float(visible_pucks.size())
+						if visible_pucks.size() > 1:
+							var spread: float = visible_pucks[0].global_position.distance_to(visible_pucks[1].global_position)
+							var zoom_val: float = clampf(lerpf(1.0, 0.86, clampf((spread - 250.0) / 800.0, 0.0, 1.0)), 0.86, 1.0)
+							target_zoom = Vector2(zoom_val, zoom_val)
 
-			if anim_manager:
-				var phase = anim_manager.current_phase
-				if phase == AnimationManager.Phase.POST_PERIOD_SKATE_OUT \
-						or phase == AnimationManager.Phase.POST_PERIOD_WAIT:
-					target_pos = Vector2(1005.5, 509)
-					target_zoom = Vector2.ONE
+				if anim_manager:
+					var phase = anim_manager.current_phase
+					if phase == AnimationManager.Phase.POST_PERIOD_SKATE_OUT \
+							or phase == AnimationManager.Phase.POST_PERIOD_WAIT:
+						target_pos = Vector2(1005.5, 509)
+						target_zoom = Vector2.ONE
 
-		main_camera.global_position = main_camera.global_position.lerp(target_pos, 5.0 * delta)
-		main_camera.zoom = main_camera.zoom.lerp(target_zoom, 4.0 * delta)
+			main_camera.global_position = main_camera.global_position.lerp(target_pos, 5.0 * delta)
+			main_camera.zoom = main_camera.zoom.lerp(target_zoom, 4.0 * delta)
+
+
+func get_replay_start_index() -> int:
+	if replay_count >= REPLAY_BUFFER_CAPACITY:
+		return (replay_write_idx - replay_count + REPLAY_BUFFER_CAPACITY) % REPLAY_BUFFER_CAPACITY
+	return 0
+
+
+func is_exporting_replay() -> bool:
+	return replay_exporter != null and replay_exporter.is_exporting
+
+
+func is_replay_capture_controlled() -> bool:
+	return _replay_capture_controlled
+
+
+func start_replay_export(format: String) -> void:
+	if not is_replay or replay_count <= 0 or replay_exporter == null or replay_exporter.is_exporting:
+		return
+	replay_exporter.start_export(format)
+
+
+func begin_capture_control() -> void:
+	_replay_capture_controlled = true
+
+
+func end_capture_control() -> void:
+	_replay_capture_controlled = false
+
+
+func begin_realtime_replay_record() -> void:
+	_replay_realtime_record_pending = true
+	replay_play_offset = 0
+	if replay_count > 0:
+		for p in get_tree().get_nodes_in_group("pucks"):
+			if p is Puck:
+				p.clear_trail()
+		replay_index = get_replay_start_index() % replay_buffer.size()
+		_apply_replay_frame(replay_buffer[replay_index], true)
+
+
+func end_realtime_replay_record() -> void:
+	_replay_realtime_record_pending = false
+
+
+func set_replay_export_ui_captured(hidden: bool) -> void:
+	if replay_export_margin != null:
+		replay_export_margin.visible = not hidden
+	if replay_skip_margin != null:
+		replay_skip_margin.visible = not hidden
+
+
+func set_replay_capture_frame(prev_offset: int, target_offset: int) -> void:
+	if replay_count <= 0 or replay_buffer.is_empty():
+		return
+	var start_idx: int = get_replay_start_index()
+	var buf_size: int = replay_buffer.size()
+	var clamped_target: int = clampi(target_offset, 0, replay_count - 1)
+	if prev_offset < 0:
+		for p in get_tree().get_nodes_in_group("pucks"):
+			if p is Puck:
+				p.clear_trail()
+		replay_index = (start_idx + clamped_target) % buf_size
+		replay_play_offset = clamped_target
+		_apply_replay_frame(replay_buffer[replay_index], true)
+		for p in get_tree().get_nodes_in_group("pucks"):
+			if p is Puck:
+				p.step_replay_trail(1.0 / 60.0)
+		return
+
+	# Advance intermediate puck frames so puck trails match 60Hz playback
+	for o in range(prev_offset + 1, clamped_target + 1):
+		var idx: int = (start_idx + o) % buf_size
+		var frame_data: Dictionary = replay_buffer[idx]
+		if o < clamped_target:
+			for id in frame_data:
+				if not (id is int):
+					continue
+				var data: Dictionary = frame_data[id]
+				if data["type"] == "puck":
+					var node = instance_from_id(id)
+					if node != null and is_instance_valid(node) and node is Puck:
+						node.replay_possessed = data.get("possessed", false)
+						node.global_position = data["position"]
+						node.rotation = data["rotation"]
+						node.visible = data["visible"]
+						node.step_replay_trail(1.0 / 60.0)
+		else:
+			replay_index = idx
+			replay_play_offset = clamped_target
+			_apply_replay_frame(frame_data, false)
+			for p in get_tree().get_nodes_in_group("pucks"):
+				if p is Puck:
+					p.step_replay_trail(1.0 / 60.0)
+
+
+func _save_and_freeze_replay_goalies() -> void:
+	_replay_saved_goalies.clear()
+	for g in goalies:
+		if not is_instance_valid(g):
+			continue
+		var col := g.get_node_or_null("CollisionShape2D") as CollisionShape2D
+		_replay_saved_goalies[g.get_instance_id()] = {
+			"position": g.global_position,
+			"rotation": g.rotation,
+			"z_index": g.z_index,
+			"visible": g.visible,
+			"freeze": g.freeze,
+			"process_mode": g.process_mode,
+			"col_disabled": col.disabled if col != null else false,
+			"block_timer": g.block_timer,
+			"bump_timer": g.bump_timer,
+			"texture": g.sprite.texture if g.sprite != null else null,
+			"sprite_pos": g.sprite.position if g.sprite != null else Vector2.ZERO,
+			"region_rect": g.sprite.region_rect if g.sprite != null else Rect2(0, 0, 192, 192),
+			"flip_h": g.sprite.flip_h if g.sprite != null else g.home_team,
+			"modulate": g.sprite.modulate if g.sprite != null else Color.WHITE,
+		}
+		g.freeze = true
+		g.linear_velocity = Vector2.ZERO
+		g.angular_velocity = 0.0
+		if col != null:
+			col.disabled = true
+
+
+func _restore_replay_goalies() -> void:
+	for g in goalies:
+		if not is_instance_valid(g):
+			continue
+		var saved: Dictionary = _replay_saved_goalies.get(g.get_instance_id(), {})
+		if not saved.is_empty():
+			g.global_position = saved["position"]
+			g.rotation = saved["rotation"]
+			g.z_index = saved["z_index"]
+			g.visible = saved["visible"]
+			g.freeze = saved["freeze"]
+			g.process_mode = saved["process_mode"]
+			g.block_timer = saved["block_timer"]
+			g.bump_timer = saved["bump_timer"]
+			g.linear_velocity = Vector2.ZERO
+			g.angular_velocity = 0.0
+			g.prev_position = g.global_position
+			var col := g.get_node_or_null("CollisionShape2D") as CollisionShape2D
+			if col != null:
+				col.disabled = saved["col_disabled"]
+			if g.sprite != null:
+				if saved["texture"] != null:
+					g.sprite.texture = saved["texture"]
+				g.sprite.position = saved["sprite_pos"]
+				g.sprite.region_rect = saved["region_rect"]
+				g.sprite.flip_h = saved["flip_h"]
+				g.sprite.modulate = saved["modulate"]
+	_replay_saved_goalies.clear()
+
+
+func _build_replay_export_ui() -> void:
+	if ui_layer == null or replay_export_margin != null:
+		return
+	replay_export_margin = MarginContainer.new()
+	replay_export_margin.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	replay_export_margin.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	replay_export_margin.theme = preload("res://menu/theme.tres")
+	replay_export_margin.add_theme_constant_override("margin_left", 24)
+	replay_export_margin.add_theme_constant_override("margin_top", 24)
+	replay_export_margin.add_theme_constant_override("margin_right", 24)
+	replay_export_margin.add_theme_constant_override("margin_bottom", 24)
+	ui_layer.add_child(replay_export_margin)
+
+	replay_export_panel = PanelContainer.new()
+	replay_export_panel.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	replay_export_panel.size_flags_vertical = Control.SIZE_SHRINK_END
+	var style := StyleBoxFlat.new()
+	style.bg_color = Color(0.08, 0.10, 0.16, 0.88)
+	style.border_color = Color(0.78, 0.83, 0.92, 0.85)
+	style.set_border_width_all(2)
+	style.set_corner_radius_all(8)
+	style.content_margin_left = 12
+	style.content_margin_right = 12
+	style.content_margin_top = 8
+	style.content_margin_bottom = 8
+	replay_export_panel.add_theme_stylebox_override("panel", style)
+	replay_export_margin.add_child(replay_export_panel)
+
+	var vbox := VBoxContainer.new()
+	vbox.add_theme_constant_override("separation", 6)
+	replay_export_panel.add_child(vbox)
+
+	var btn_row := HBoxContainer.new()
+	btn_row.add_theme_constant_override("separation", 8)
+	vbox.add_child(btn_row)
+
+	replay_export_gif_btn = Button.new()
+	replay_export_gif_btn.text = "Save GIF (F9)"
+	replay_export_gif_btn.focus_mode = Control.FOCUS_NONE
+	replay_export_gif_btn.custom_minimum_size = Vector2(120, 34)
+	replay_export_gif_btn.pressed.connect(_on_export_gif_pressed)
+	btn_row.add_child(replay_export_gif_btn)
+
+	replay_export_video_btn = Button.new()
+	replay_export_video_btn.text = "Save Video (F10)"
+	replay_export_video_btn.focus_mode = Control.FOCUS_NONE
+	replay_export_video_btn.custom_minimum_size = Vector2(138, 34)
+	replay_export_video_btn.pressed.connect(_on_export_video_pressed)
+	btn_row.add_child(replay_export_video_btn)
+
+	replay_export_cancel_btn = Button.new()
+	replay_export_cancel_btn.text = "Cancel"
+	replay_export_cancel_btn.focus_mode = Control.FOCUS_NONE
+	replay_export_cancel_btn.custom_minimum_size = Vector2(78, 34)
+	replay_export_cancel_btn.visible = false
+	replay_export_cancel_btn.pressed.connect(_on_export_cancel_pressed)
+	btn_row.add_child(replay_export_cancel_btn)
+
+	replay_export_open_btn = Button.new()
+	replay_export_open_btn.text = "Open Folder"
+	replay_export_open_btn.focus_mode = Control.FOCUS_NONE
+	replay_export_open_btn.custom_minimum_size = Vector2(110, 34)
+	replay_export_open_btn.visible = false
+	replay_export_open_btn.pressed.connect(_on_export_open_folder_pressed)
+	btn_row.add_child(replay_export_open_btn)
+
+	replay_export_progress = ProgressBar.new()
+	replay_export_progress.min_value = 0.0
+	replay_export_progress.max_value = 100.0
+	replay_export_progress.custom_minimum_size = Vector2(260, 18)
+	replay_export_progress.visible = false
+	vbox.add_child(replay_export_progress)
+
+	replay_export_status = Label.new()
+	replay_export_status.text = ""
+	replay_export_status.add_theme_font_size_override("font_size", 15)
+	replay_export_status.add_theme_color_override("font_color", Color(0.92, 0.95, 1.0))
+	replay_export_status.visible = false
+	vbox.add_child(replay_export_status)
+
+
+func _on_export_gif_pressed() -> void:
+	start_replay_export("gif")
+
+
+func _on_export_video_pressed() -> void:
+	start_replay_export("video")
+
+
+func _on_export_cancel_pressed() -> void:
+	if replay_exporter != null:
+		replay_exporter.cancel_export()
+
+
+func _on_export_open_folder_pressed() -> void:
+	if _replay_last_export_dir != "" and not OS.has_feature("web"):
+		OS.shell_open(_replay_last_export_dir)
+
+
+func _on_replay_export_status_changed(text: String, progress: float, busy: bool) -> void:
+	if replay_export_gif_btn != null:
+		replay_export_gif_btn.disabled = busy
+	if replay_export_video_btn != null:
+		replay_export_video_btn.disabled = busy
+	if replay_export_cancel_btn != null:
+		replay_export_cancel_btn.visible = busy
+	if replay_export_open_btn != null and busy:
+		replay_export_open_btn.visible = false
+	if replay_export_progress != null:
+		replay_export_progress.visible = busy
+		replay_export_progress.value = clampf(progress * 100.0, 0.0, 100.0)
+	if replay_export_status != null:
+		replay_export_status.text = text
+		replay_export_status.visible = (text != "")
+		replay_export_status.add_theme_color_override("font_color", Color(0.92, 0.95, 1.0))
+
+
+func _on_replay_export_finished(success: bool, message: String, saved_dir: String) -> void:
+	if replay_export_gif_btn != null:
+		replay_export_gif_btn.disabled = false
+	if replay_export_video_btn != null:
+		replay_export_video_btn.disabled = false
+	if replay_export_cancel_btn != null:
+		replay_export_cancel_btn.visible = false
+	if replay_export_progress != null:
+		replay_export_progress.visible = false
+	if replay_export_status != null:
+		replay_export_status.text = message
+		replay_export_status.visible = (message != "")
+		replay_export_status.add_theme_color_override(
+			"font_color",
+			Color(0.45, 0.95, 0.55) if success else Color(1.0, 0.55, 0.45)
+		)
+	_replay_last_export_dir = saved_dir
+	if replay_export_open_btn != null:
+		replay_export_open_btn.visible = success and saved_dir != "" and not OS.has_feature("web")
+
+
+func _apply_replay_frame(frame_data: Dictionary, snap_interpolation: bool = false) -> void:
+	for id in frame_data:
+		if not (id is int):
+			continue
+		var node = instance_from_id(id)
+		if node == null or not is_instance_valid(node):
+			continue
+		var data: Dictionary = frame_data[id]
+		var entry_type: String = data["type"]
+		if entry_type == "skater":
+			node.global_position = data["position"]
+			node.rotation = data["rotation"]
+			node.z_index = data["z_index"]
+			var sprite: Sprite2D = node.sprite if (node is Skater or node is Referee) else (node.get_node_or_null("Sprite") as Sprite2D)
+			if sprite != null:
+				if sprite.texture != data["texture"]:
+					sprite.texture = data["texture"]
+				sprite.position = data["sprite_pos"]
+				sprite.region_rect = data["region_rect"]
+				sprite.flip_h = data["flip_h"]
+				sprite.modulate = data["modulate"]
+				if node is Skater:
+					var anim_name: String = data.get("anim_name", "Skate Left")
+					var frame_idx: int = int(data.get("frame", 0))
+					var variant_idx: int = int(data.get("variant_idx", 0))
+					node.current_anim_name = anim_name
+					var grabbed_id: int = int(data.get("grabbed_id", 0))
+					var grab_target = instance_from_id(grabbed_id) if grabbed_id != 0 else null
+					if grab_target != null and is_instance_valid(grab_target) and grab_target is Skater:
+						node.replay_grab_target = grab_target
+					else:
+						node.replay_grab_target = null
+					node.apply_replay_appearance(variant_idx, anim_name, frame_idx, data["flip_h"])
+			if snap_interpolation and node.has_method("reset_physics_interpolation"):
+				node.reset_physics_interpolation()
+		elif entry_type == "goalie":
+			node.global_position = data["position"]
+			node.rotation = data["rotation"]
+			node.z_index = data["z_index"]
+			node.visible = data.get("visible", true)
+			var sprite: Sprite2D = node.sprite if (node is Goalie and node.sprite != null) else (node.get_node_or_null("Sprite") as Sprite2D)
+			if sprite != null:
+				if sprite.texture != data["texture"]:
+					sprite.texture = data["texture"]
+				sprite.position = data["sprite_pos"]
+				sprite.region_rect = data["region_rect"]
+				sprite.flip_h = data["flip_h"]
+				sprite.modulate = data["modulate"]
+			if snap_interpolation and node.has_method("reset_physics_interpolation"):
+				node.reset_physics_interpolation()
+		elif entry_type == "puck":
+			if node.posessor:
+				node.posessor.puck = null
+			node.posessor = null
+			node.replay_possessed = data.get("possessed", false)
+			node.global_position = data["position"]
+			node.rotation = data["rotation"]
+			node.visible = data["visible"]
+			if snap_interpolation and node.has_method("reset_physics_interpolation"):
+				node.reset_physics_interpolation()
+
+	if main_camera != null and frame_data.has("_camera"):
+		var cam_data: Dictionary = frame_data["_camera"]
+		main_camera.global_position = cam_data["position"]
+		main_camera.zoom = cam_data["zoom"]
+		if snap_interpolation and main_camera.has_method("reset_physics_interpolation"):
+			main_camera.reset_physics_interpolation()
 
 
 func start_replay() -> void:
 	is_replay = true
+	_replay_capture_controlled = false
+	_replay_realtime_record_pending = false
 	replay_play_offset = 0
-	replay_index = (replay_write_idx - replay_count + REPLAY_BUFFER_CAPACITY) % REPLAY_BUFFER_CAPACITY if replay_count >= REPLAY_BUFFER_CAPACITY else 0
+	replay_index = get_replay_start_index()
 	replay_skipped_devices.clear()
+	_save_and_freeze_replay_goalies()
 	for s in get_tree().get_nodes_in_group("skaters"):
 		if s is Skater:
 			s.replay_grab_target = null
+	if replay_count > 0 and not replay_buffer.is_empty():
+		_apply_replay_frame(replay_buffer[replay_index % replay_buffer.size()], true)
 	if ui_layer and not replay_label:
 		replay_label = Label.new()
 		replay_label.text = "REPLAY"
@@ -1301,6 +1690,7 @@ func start_replay() -> void:
 		replay_skip_container.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		replay_skip_container.add_theme_constant_override("separation", 12)
 		replay_skip_margin.add_child(replay_skip_container)
+	_build_replay_export_ui()
 	update_replay_skip_ui()
 
 
@@ -1357,8 +1747,13 @@ func update_replay_skip_ui() -> void:
 
 
 func stop_replay() -> void:
+	if replay_exporter != null and replay_exporter.is_exporting:
+		replay_exporter.cancel_export()
+	_replay_capture_controlled = false
+	_replay_realtime_record_pending = false
 	is_replay = false
 	replay_skipped_devices.clear()
+	_restore_replay_goalies()
 	for p in get_tree().get_nodes_in_group("pucks"):
 		if "replay_possessed" in p:
 			p.replay_possessed = false
@@ -1373,6 +1768,16 @@ func stop_replay() -> void:
 		replay_skip_margin.queue_free()
 		replay_skip_margin = null
 		replay_skip_container = null
+	if replay_export_margin:
+		replay_export_margin.queue_free()
+		replay_export_margin = null
+		replay_export_panel = null
+		replay_export_gif_btn = null
+		replay_export_video_btn = null
+		replay_export_cancel_btn = null
+		replay_export_open_btn = null
+		replay_export_status = null
+		replay_export_progress = null
 
 
 func _physics_process(_delta: float) -> void:
@@ -1403,6 +1808,24 @@ func _physics_process(_delta: float) -> void:
 					entry["grabbed_id"] = grabbed.get_instance_id() if grabbed != null else 0
 				frame_data[s.get_instance_id()] = entry
 
+		for g in goalies:
+			if not is_instance_valid(g):
+				continue
+			var sprite: Sprite2D = g.sprite if g.sprite != null else (g.get_node_or_null("Sprite") as Sprite2D)
+			if sprite != null:
+				frame_data[g.get_instance_id()] = {
+					"type": "goalie",
+					"position": g.global_position,
+					"rotation": g.rotation,
+					"z_index": g.z_index,
+					"visible": g.visible,
+					"texture": sprite.texture,
+					"sprite_pos": sprite.position,
+					"region_rect": sprite.region_rect,
+					"flip_h": sprite.flip_h,
+					"modulate": sprite.modulate
+				}
+
 		for r in get_tree().get_nodes_in_group("referees"):
 			var sprite: Sprite2D = r.sprite if (r is Referee) else (r.get_node_or_null("Sprite") as Sprite2D)
 			if sprite != null:
@@ -1427,6 +1850,12 @@ func _physics_process(_delta: float) -> void:
 				"possessed": p.posessor != null
 			}
 
+		if main_camera != null:
+			frame_data["_camera"] = {
+				"position": main_camera.global_position,
+				"zoom": main_camera.zoom
+			}
+
 		if replay_buffer.size() < REPLAY_BUFFER_CAPACITY:
 			replay_buffer.append(frame_data)
 		else:
@@ -1435,50 +1864,21 @@ func _physics_process(_delta: float) -> void:
 		if replay_count < REPLAY_BUFFER_CAPACITY:
 			replay_count += 1
 	else:
+		if _replay_capture_controlled:
+			return
 		if replay_count > 0:
-			var start_idx: int = (replay_write_idx - replay_count + REPLAY_BUFFER_CAPACITY) % REPLAY_BUFFER_CAPACITY if replay_count >= REPLAY_BUFFER_CAPACITY else 0
+			var start_idx: int = get_replay_start_index()
 			replay_index = (start_idx + replay_play_offset) % replay_buffer.size()
 			var frame_data: Dictionary = replay_buffer[replay_index]
-			for id in frame_data:
-				var node = instance_from_id(id)
-				if node != null:
-					var data: Dictionary = frame_data[id]
-					if data["type"] == "skater":
-						node.global_position = data["position"]
-						node.rotation = data["rotation"]
-						node.z_index = data["z_index"]
-						var sprite: Sprite2D = node.sprite if (node is Skater or node is Referee) else (node.get_node_or_null("Sprite") as Sprite2D)
-						if sprite != null:
-							if sprite.texture != data["texture"]:
-								sprite.texture = data["texture"]
-							sprite.position = data["sprite_pos"]
-							sprite.region_rect = data["region_rect"]
-							sprite.flip_h = data["flip_h"]
-							sprite.modulate = data["modulate"]
-							if node is Skater:
-								var anim_name: String = data.get("anim_name", "Skate Left")
-								var frame_idx: int = int(data.get("frame", 0))
-								var variant_idx: int = int(data.get("variant_idx", 0))
-								node.current_anim_name = anim_name
-								var grabbed_id: int = int(data.get("grabbed_id", 0))
-								var grab_target = instance_from_id(grabbed_id) if grabbed_id != 0 else null
-								if grab_target != null and is_instance_valid(grab_target) and grab_target is Skater:
-									node.replay_grab_target = grab_target
-								else:
-									node.replay_grab_target = null
-								node.apply_replay_appearance(variant_idx, anim_name, frame_idx, data["flip_h"])
-					elif data["type"] == "puck":
-						if node.posessor:
-							node.posessor.puck = null
-						node.posessor = null
-						node.replay_possessed = data.get("possessed", false)
-						node.global_position = data["position"]
-						node.rotation = data["rotation"]
-						node.visible = data["visible"]
+			_apply_replay_frame(frame_data, replay_play_offset == 0)
 
 			replay_play_offset += 1
 			if replay_play_offset >= replay_count:
 				replay_play_offset = 0
+				if _replay_realtime_record_pending:
+					_replay_realtime_record_pending = false
+					if replay_exporter != null:
+						replay_exporter.on_realtime_replay_pass_completed()
 
 
 func setup_ui() -> void:
