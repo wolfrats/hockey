@@ -28,6 +28,8 @@ var _has_prev: bool = false
 var _was_replay: bool = false
 var _was_possessed: bool = false
 var _is_retracting: bool = false
+var _tri_pts: PackedVector2Array = PackedVector2Array([Vector2.ZERO, Vector2.ZERO, Vector2.ZERO])
+var _tri_cols: PackedColorArray = PackedColorArray([Color.WHITE, Color.WHITE, Color.WHITE])
 
 
 func _ready() -> void:
@@ -286,7 +288,13 @@ func _sample_color(t: float) -> Color:
 func _draw_tri(a: Vector2, b: Vector2, c: Vector2, ca: Color, cb: Color, cc: Color) -> void:
 	if absf((b - a).cross(c - a)) < 0.01:
 		return
-	draw_polygon(PackedVector2Array([a, b, c]), PackedColorArray([ca, cb, cc]))
+	_tri_pts[0] = a
+	_tri_pts[1] = b
+	_tri_pts[2] = c
+	_tri_cols[0] = ca
+	_tri_cols[1] = cb
+	_tri_cols[2] = cc
+	draw_polygon(_tri_pts, _tri_cols)
 
 func reset_color() -> void:
 	tail_color = base_tail_color

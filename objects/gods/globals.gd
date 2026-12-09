@@ -11,6 +11,8 @@ var away_goalie_textures: Dictionary = {}
 var home_shader_material: ShaderMaterial = ShaderMaterial.new()
 var away_shader_material: ShaderMaterial = ShaderMaterial.new()
 var fan_textures: Dictionary = {}
+var fan_texture_regions: Dictionary = {}
+var chair_textures: Dictionary = {}
 var digit_images: Dictionary = {}
 var number_textures: Dictionary = {}
 
@@ -375,7 +377,8 @@ func generate_referee_textures() -> void:
 	for s in sprites:
 		var tex = skater_texture("medium", s)
 		if tex:
-			referee_textures[s] = swap_colors_in_texture_referee(tex)
+			# Referee recoloring and stripes are handled on GPU in shaders/no-stick.gdshader
+			referee_textures[s] = tex
 
 func _ready() -> void:
 	for s in get_node("Sounds").get_children():
@@ -390,30 +393,54 @@ func _ready() -> void:
 func color_to_vec4(color: Color) -> Vector4: 
 	return Vector4(color.r, color.g, color.b, color.a)
 
+func _cache_fan_texture_region(key: String, tex: Texture2D) -> void:
+	if tex == null or fan_texture_regions.has(key):
+		return
+	var img: Image = tex.get_image()
+	if img == null:
+		return
+	if img.is_compressed():
+		img.decompress()
+	var used: Rect2i = img.get_used_rect()
+	if used.size.x > 0 and used.size.y > 0:
+		var tex_size: Vector2 = tex.get_size()
+		var rect := Rect2(used)
+		var offset := rect.position + rect.size * 0.5 - tex_size * 0.5
+		fan_texture_regions[key] = {"rect": rect, "offset": offset}
+
 func update_team_textures() -> void:
 	var home_team = StatBook.TEAMS[home_team_index]
 	var away_team = StatBook.TEAMS[away_team_index]
 
 	home_color = home_team["body_color"]
 	away_color = away_team.get("away_body_color", away_team["body_color"])
-	fan_textures = {}
-	for gm in ["-X", "-F", "-M"]:
-		for s in ["", "-Side"]:
-			for p in ["Sit", "Stand"]:
-				fan_textures[p + s + gm] = load("res://sprites/fan/" + p + s + gm + ".png")
-	var sprites = [
-		"Skate Left", "Skate Down", "Skate Up", "Glide Left", "Check Left", "Check Down", "Check Up",
-		"Grab Left", "Grab Down", "Grab Up", "Pummel Down", "Pummel Up", "Shoot Left", "Die 1", "Celly 1",
-		"Fight", "Fight Move", "Fight Jab", "Fight Cross", "Fight Uppercut"
-	]
-	for t in ["light", "medium", "heavy"]:
-		home_textures[t] = {}
-		away_textures[t] = {}
-		for s in sprites:
-			var tex = skater_texture(t, s)
-			if tex:
-				home_textures[t][s] = tex # swap_colors_in_texture_multi(tex, home_team["head_color"], home_team["body_color"], home_team["foot_color"])
-				away_textures[t][s] = tex # swap_colors_in_texture_multi(tex, away_team.get("away_head_color", away_team["head_color"]), away_team.get("away_body_color", away_team["body_color"]), away_team.get("away_foot_color", away_team["foot_color"]))
+	if fan_textures.is_empty():
+		for gm in ["-X", "-F", "-M"]:
+			for s in ["", "-Side"]:
+				for p in ["Sit", "Stand"]:
+					var key: String = p + s + gm
+					var tex: Texture2D = load("res://sprites/fan/" + key + ".png")
+					fan_textures[key] = tex
+					_cache_fan_texture_region(key, tex)
+	if chair_textures.is_empty():
+		for cname in ["Chair", "Chair-Side"]:
+			var ctex: Texture2D = load("res://sprites/fan/" + cname + ".png")
+			chair_textures[cname] = ctex
+			_cache_fan_texture_region(cname, ctex)
+	if home_textures.is_empty():
+		var sprites = [
+			"Skate Left", "Skate Down", "Skate Up", "Glide Left", "Check Left", "Check Down", "Check Up",
+			"Grab Left", "Grab Down", "Grab Up", "Pummel Down", "Pummel Up", "Shoot Left", "Die 1", "Celly 1",
+			"Fight", "Fight Move", "Fight Jab", "Fight Cross", "Fight Uppercut"
+		]
+		for t in ["light", "medium", "heavy"]:
+			home_textures[t] = {}
+			away_textures[t] = {}
+			for s in sprites:
+				var tex = skater_texture(t, s)
+				if tex:
+					home_textures[t][s] = tex
+					away_textures[t][s] = tex
 	home_shader_material.set("shader_parameter/replace_helmet", home_team["head_color"]);
 	home_shader_material.set("shader_parameter/replace_shirt", home_team["body_color"]);
 	home_shader_material.set("shader_parameter/replace_sleeve", home_team["body_color"]);
@@ -424,12 +451,13 @@ func update_team_textures() -> void:
 	away_shader_material.set("shader_parameter/replace_sleeve", away_team["body_color"]);
 	away_shader_material.set("shader_parameter/replace_pants", away_team["away_foot_color"]);
 	away_shader_material.set("shader_parameter/logo", load("res://sprites/logos/Clip {0}.png".format([away_team["logo"]])));
-		
-	for s in ["Stand", "Skate", "Block Puck", "Bump Player"]:
-		var tex = load("res://sprites/goalie/" + s + ".png")
-		if tex:
-			home_goalie_textures[s] = tex # swap_colors_in_texture_multi(tex, home_team["head_color"], home_team["body_color"], home_team["foot_color"])
-			away_goalie_textures[s] = tex # swap_colors_in_texture_multi(tex, away_team.get("away_head_color", away_team["head_color"]), away_team.get("away_body_color", away_team["body_color"]), away_team.get("away_foot_color", away_team["foot_color"]))
+
+	if home_goalie_textures.is_empty():
+		for s in ["Stand", "Skate", "Block Puck", "Bump Player"]:
+			var tex = load("res://sprites/goalie/" + s + ".png")
+			if tex:
+				home_goalie_textures[s] = tex
+				away_goalie_textures[s] = tex
 
 
 func _ensure_digit_images() -> void:

@@ -3,6 +3,8 @@ class_name Manager extends Node2D
 signal shot(team: bool, position: Vector2, vector: Vector2)
 
 const FAN_SCENE = preload("res://objects/environment/fan.tscn")
+const FAN_RECOLOR_SHADER = preload("res://shaders/recolor.gdshader")
+const REPLAY_BUFFER_CAPACITY: int = 600
 const PUCK_SCENE = preload("res://objects/environment/puck.tscn")
 const PAUSE_MENU_SCRIPT = preload("res://objects/gods/pause_menu.gd")
 const FIGHT_CONTROLLER_SCRIPT = preload("res://objects/gods/fight_controller.gd")
@@ -70,6 +72,9 @@ var shootout_label: Label = null
 
 # Replay state
 var replay_buffer: Array = []
+var replay_write_idx: int = 0
+var replay_count: int = 0
+var replay_play_offset: int = 0
 var is_replay: bool = false
 var replay_index: int = 0
 var replay_label: Label = null
@@ -77,12 +82,54 @@ var replay_skip_margin: MarginContainer = null
 var replay_skip_container: HBoxContainer = null
 var replay_skipped_devices: Dictionary = {}
 
+# Cached scene references & crowd pooling
+var goalies: Array[Goalie] = []
+var _team1_node: Node2D = null
+var _team2_node: Node2D = null
+var _pucks_node: Node2D = null
+var _ghosts_node: Node2D = null
+var crowd_node: Node2D = null
+var active_fans: Array[Fan] = []
+var _fan_orig_0: Vector4
+var _fan_orig_1: Vector4
+var _fan_orig_2: Vector4
+var _fan_orig_3: Vector4
+var _fan_orig_4: Vector4
+var _fan_orig_5: Vector4
+var _fan_orig_6: Vector4
+var _fan_home_rep_0: Vector4
+var _fan_home_rep_1: Vector4
+var _fan_home_rep_2: Vector4
+var _fan_away_rep_0: Vector4
+var _fan_away_rep_1: Vector4
+var _fan_away_rep_2: Vector4
+
+# UI dirty-check caches
+var _last_score_home: int = -1
+var _last_score_away: int = -1
+var _last_period_text: String = ""
+var _last_timer_text: String = ""
+var _last_pp_text: String = ""
+var _last_pp_visible: bool = false
+var _last_pp_border_color: Color = Color(-1, -1, -1, -1)
+
 
 func _enter_tree() -> void:
 	Globals.manager = self
 
 
 func _ready() -> void:
+	_team1_node = get_node_or_null("Team1")
+	_team2_node = get_node_or_null("Team2")
+	_pucks_node = get_node_or_null("Pucks")
+	_ghosts_node = get_node_or_null("Ghosts")
+	goalies.clear()
+	for child in get_children():
+		if child is Goalie:
+			goalies.append(child)
+
+	shot.connect(_on_shot_update_fans)
+
 	main_camera = Camera2D.new()
 	add_child(main_camera)
 	main_camera.make_current()
@@ -148,6 +195,13 @@ func _ready() -> void:
 				l.visible = false
 			start_shootout()
 
+	crowd_node = Node2D.new()
+	crowd_node.name = "Crowd"
+	crowd_node.y_sort_enabled = true
+	add_child(crowd_node)
+
+	_init_fan_color_cache()
+
 	for y in range(0, 4):
 		for x in range(0, 2000, 50):
 			var path: int = x + y * 50
@@ -156,13 +210,13 @@ func _ready() -> void:
 				continue
 			if not (y == 0 and ((x >= 450 and x <= 660) or (x >= 1350 and x <= 1560))):
 				var fan = FAN_SCENE.instantiate()
-				add_child(fan)
+				crowd_node.add_child(fan)
 				fan.global_position = Vector2(x + y * 20, 50 + y * -50)
 
 			if x > 900 and x < 1120 and y == 0:  # no people near penalty box
 				continue
 			var fan2: Fan = FAN_SCENE.instantiate()
-			add_child(fan2)
+			crowd_node.add_child(fan2)
 			fan2.global_position = Vector2(x + y * 20, y * 50 + 1024)
 			fan2.scale.y = -1
 			fan2.z_index = -y
@@ -174,14 +228,72 @@ func _ready() -> void:
 				continue
 			var fan = FAN_SCENE.instantiate()
 			fan.side = true
-			add_child(fan)
+			crowd_node.add_child(fan)
 			fan.global_position = Vector2(x * -50, y + x * 20)
 
 			var fan2: Fan = FAN_SCENE.instantiate()
 			fan2.side = true
-			add_child(fan2)
+			crowd_node.add_child(fan2)
 			fan2.global_position = Vector2(x * 50 + 2048, y + x * 20)
 			fan2.scale.x = -1
+
+
+func _init_fan_color_cache() -> void:
+	var home_team_kit = StatBook.TEAMS[Globals.home_team_index]
+	var away_team_kit = StatBook.TEAMS[Globals.away_team_index]
+	_fan_orig_0 = Globals.color_to_vec4(Globals.helmet_color)
+	_fan_orig_1 = Globals.color_to_vec4(Globals.shirt_color)
+	_fan_orig_2 = Globals.color_to_vec4(Globals.skate_color)
+	_fan_orig_3 = Globals.color_to_vec4(Globals.skin_tone)
+	_fan_orig_4 = Globals.color_to_vec4(Globals.hair_color)
+	_fan_orig_5 = Globals.color_to_vec4(Globals.eye_color)
+	_fan_orig_6 = Globals.color_to_vec4(Globals.nose_color)
+	_fan_home_rep_0 = Globals.color_to_vec4(home_team_kit["head_color"])
+	_fan_home_rep_1 = Globals.color_to_vec4(home_team_kit["body_color"])
+	_fan_home_rep_2 = Globals.color_to_vec4(home_team_kit["foot_color"])
+	_fan_away_rep_0 = Globals.color_to_vec4(away_team_kit["away_head_color"])
+	_fan_away_rep_1 = Globals.color_to_vec4(away_team_kit["away_body_color"])
+	_fan_away_rep_2 = Globals.color_to_vec4(away_team_kit["away_foot_color"])
+
+
+func create_fan_material(is_home: bool) -> ShaderMaterial:
+	var mat := ShaderMaterial.new()
+	mat.shader = FAN_RECOLOR_SHADER
+	mat.set_shader_parameter("original_0", _fan_orig_0)
+	mat.set_shader_parameter("original_1", _fan_orig_1)
+	mat.set_shader_parameter("original_2", _fan_orig_2)
+	mat.set_shader_parameter("original_3", _fan_orig_3)
+	var st: Array[Color] = Globals.generate_random_skin_tone()
+	mat.set_shader_parameter("replace_3", Globals.color_to_vec4(st[0]))
+	mat.set_shader_parameter("original_4", _fan_orig_4)
+	mat.set_shader_parameter("replace_4", Globals.color_to_vec4(Globals.generate_random_hair_color()))
+	mat.set_shader_parameter("original_5", _fan_orig_5)
+	mat.set_shader_parameter("replace_5", Globals.color_to_vec4(Globals.generate_random_eye_color()))
+	mat.set_shader_parameter("original_6", _fan_orig_6)
+	mat.set_shader_parameter("replace_6", Globals.color_to_vec4(st[1]))
+
+	if is_home:
+		mat.set_shader_parameter("replace_0", _fan_home_rep_0)
+		mat.set_shader_parameter("replace_1", _fan_home_rep_1)
+		mat.set_shader_parameter("replace_2", _fan_home_rep_2)
+	else:
+		mat.set_shader_parameter("replace_0", _fan_away_rep_0)
+		mat.set_shader_parameter("replace_1", _fan_away_rep_1)
+		mat.set_shader_parameter("replace_2", _fan_away_rep_2)
+	return mat
+
+
+func _on_shot_update_fans(shooting_team: bool, location: Vector2, velocity: Vector2) -> void:
+	var vel_len_sq: float = velocity.length_squared()
+	if vel_len_sq == 0.0:
+		for fan in active_fans:
+			if shooting_team != fan.home_team:
+				fan.stand(60)
+		return
+	var threshold_sq: float = 9.0 * vel_len_sq
+	for fan in active_fans:
+		if shooting_team == fan.home_team and fan.global_position.distance_squared_to(location) < threshold_sq:
+			fan.stand(120)
 
 
 func _apply_game_mode_setup() -> void:
@@ -292,9 +404,8 @@ func _update_players() -> void:
 	var away_assigned_count = 0
 
 	var all_team_skaters = home_skaters + away_skaters
-	for child in get_children():
-		if child is Goalie:
-			all_team_skaters.append(child)
+	for g in goalies:
+		all_team_skaters.append(g)
 
 	for skater in all_team_skaters:
 		skater.ghost = null
@@ -367,17 +478,17 @@ func _team_has_human(is_home: bool) -> bool:
 
 
 func get_team_goalie(is_home: bool) -> Goalie:
-	for child in get_children():
-		if child is Goalie and child.home_team == is_home:
-			return child
+	for g in goalies:
+		if is_instance_valid(g) and g.home_team == is_home:
+			return g
 	return null
 
 
 func is_extra_attacker(skater: Skater) -> bool:
 	if skater == null:
 		return false
-	for child in get_children():
-		if child is Goalie and child.extra_attacker == skater:
+	for g in goalies:
+		if is_instance_valid(g) and g.extra_attacker == skater:
 			return true
 	return false
 
@@ -734,11 +845,11 @@ func setup_shootout_turn() -> void:
 			ref.set_shootout_hidden(true)
 
 	# Return goalies to net
-	for child in get_children():
-		if child is Goalie:
-			if child.pulled:
-				child.return_to_net()
-			child.home()
+	for g in goalies:
+		if is_instance_valid(g):
+			if g.pulled:
+				g.return_to_net()
+			g.home()
 
 	# Pick active shooter
 	var team_node := get_node_or_null("Team1" if shootout_turn_home else "Team2")
@@ -1004,9 +1115,9 @@ func start_mites_intermission() -> void:
 	for s in get_tree().get_nodes_in_group("skaters"):
 		if s is Skater and not s.is_in_penalty():
 			s.visible = false
-	for child in get_children():
-		if child is Goalie:
-			child.visible = false
+	for g in goalies:
+		if is_instance_valid(g):
+			g.visible = false
 	for ref in get_tree().get_nodes_in_group("referees"):
 		ref.visible = false
 	for net_name in ["Node", "Node2"]:
@@ -1022,9 +1133,9 @@ func stop_mites_intermission() -> void:
 	for s in get_tree().get_nodes_in_group("skaters"):
 		if s is Skater and not s.ot_benched:
 			s.visible = true
-	for child in get_children():
-		if child is Goalie and not child.pulled:
-			child.visible = true
+	for g in goalies:
+		if is_instance_valid(g) and not g.pulled:
+			g.visible = true
 	for ref in get_tree().get_nodes_in_group("referees"):
 		ref.visible = true
 	for net_name in ["Node", "Node2"]:
@@ -1076,30 +1187,30 @@ func _process(delta: float) -> void:
 			var human_pos := Vector2.ZERO
 			var human_count: int = 0
 			var human_puck: Puck = null
-			var team1 = get_node_or_null("Team1")
-			var team2 = get_node_or_null("Team2")
-			var all_skaters = []
-			if team1:
-				all_skaters += team1.get_children()
-			if team2:
-				all_skaters += team2.get_children()
-			for child in get_children():
-				if child is Goalie:
-					all_skaters.append(child)
-
-			for skater in all_skaters:
-				if skater.ghost != null:
-					human_pos += skater.global_position
+			if _team1_node != null:
+				for skater in _team1_node.get_children():
+					if skater.ghost != null:
+						human_pos += skater.global_position
+						human_count += 1
+						if skater is Skater and skater.puck != null and is_instance_valid(skater.puck):
+							human_puck = skater.puck
+			if _team2_node != null:
+				for skater in _team2_node.get_children():
+					if skater.ghost != null:
+						human_pos += skater.global_position
+						human_count += 1
+						if skater is Skater and skater.puck != null and is_instance_valid(skater.puck):
+							human_puck = skater.puck
+			for g in goalies:
+				if is_instance_valid(g) and g.ghost != null:
+					human_pos += g.global_position
 					human_count += 1
-					if skater is Skater and skater.puck != null and is_instance_valid(skater.puck):
-						human_puck = skater.puck
 			if human_count > 0:
 				human_pos /= float(human_count)
 
 			var visible_pucks: Array[Puck] = []
-			var pucks_node = get_node_or_null("Pucks")
-			if pucks_node:
-				for p in pucks_node.get_children():
+			if _pucks_node != null:
+				for p in _pucks_node.get_children():
 					if p is Puck and p.visible:
 						visible_pucks.append(p)
 
@@ -1154,7 +1265,8 @@ func _process(delta: float) -> void:
 
 func start_replay() -> void:
 	is_replay = true
-	replay_index = 0
+	replay_play_offset = 0
+	replay_index = (replay_write_idx - replay_count + REPLAY_BUFFER_CAPACITY) % REPLAY_BUFFER_CAPACITY if replay_count >= REPLAY_BUFFER_CAPACITY else 0
 	replay_skipped_devices.clear()
 	for s in get_tree().get_nodes_in_group("skaters"):
 		if s is Skater:
@@ -1264,16 +1376,15 @@ func stop_replay() -> void:
 
 
 func _physics_process(_delta: float) -> void:
+	if is_practice:
+		return
 	if not is_replay:
-		var frame_data = {}
+		var frame_data: Dictionary = {}
 
-		var skaters = get_tree().get_nodes_in_group("skaters")
-		var referees = get_tree().get_nodes_in_group("referees")
-		var all_skaters = skaters + referees
-		for s in all_skaters:
-			var sprite = s.get_node_or_null("Sprite")
-			if sprite:
-				var entry = {
+		for s in get_tree().get_nodes_in_group("skaters"):
+			var sprite: Sprite2D = s.sprite if (s is Skater) else (s.get_node_or_null("Sprite") as Sprite2D)
+			if sprite != null:
+				var entry: Dictionary = {
 					"type": "skater",
 					"position": s.global_position,
 					"rotation": s.rotation,
@@ -1286,24 +1397,28 @@ func _physics_process(_delta: float) -> void:
 				}
 				if s is Skater:
 					entry["anim_name"] = s.current_anim_name
+					entry["frame"] = s.current_frame
+					entry["variant_idx"] = s.active_variant_index
 					var grabbed: Skater = s.get_grabbed_skater()
-					entry["grabbed_id"] = grabbed.get_instance_id() if grabbed else 0
-					if sprite.material is ShaderMaterial:
-						var mat: ShaderMaterial = sprite.material
-						entry["draw_logo"] = mat.get_shader_parameter("draw_logo")
-						entry["draw_number"] = mat.get_shader_parameter("draw_number")
-						entry["logo_pos"] = mat.get_shader_parameter("logo_pos")
-						entry["logo_offset_x"] = mat.get_shader_parameter("logo_offset_x")
-						entry["overlay_rotation"] = mat.get_shader_parameter("overlay_rotation")
-						entry["overlay_flip_x"] = mat.get_shader_parameter("overlay_flip_x")
-						entry["replace_skin"] = mat.get_shader_parameter("replace_skin")
-						entry["replace_nose"] = mat.get_shader_parameter("replace_nose")
-						entry["replace_eye"] = mat.get_shader_parameter("replace_eye")
-						entry["number_tex"] = mat.get_shader_parameter("number_tex")
+					entry["grabbed_id"] = grabbed.get_instance_id() if grabbed != null else 0
 				frame_data[s.get_instance_id()] = entry
 
-		var pucks = get_tree().get_nodes_in_group("pucks")
-		for p in pucks:
+		for r in get_tree().get_nodes_in_group("referees"):
+			var sprite: Sprite2D = r.sprite if (r is Referee) else (r.get_node_or_null("Sprite") as Sprite2D)
+			if sprite != null:
+				frame_data[r.get_instance_id()] = {
+					"type": "skater",
+					"position": r.global_position,
+					"rotation": r.rotation,
+					"z_index": r.z_index,
+					"texture": sprite.texture,
+					"sprite_pos": sprite.position,
+					"region_rect": sprite.region_rect,
+					"flip_h": sprite.flip_h,
+					"modulate": sprite.modulate
+				}
+
+		for p in get_tree().get_nodes_in_group("pucks"):
 			frame_data[p.get_instance_id()] = {
 				"type": "puck",
 				"position": p.global_position,
@@ -1312,51 +1427,46 @@ func _physics_process(_delta: float) -> void:
 				"possessed": p.posessor != null
 			}
 
-		replay_buffer.append(frame_data)
-		if replay_buffer.size() > 600:
-			replay_buffer.pop_front()
+		if replay_buffer.size() < REPLAY_BUFFER_CAPACITY:
+			replay_buffer.append(frame_data)
+		else:
+			replay_buffer[replay_write_idx] = frame_data
+		replay_write_idx = (replay_write_idx + 1) % REPLAY_BUFFER_CAPACITY
+		if replay_count < REPLAY_BUFFER_CAPACITY:
+			replay_count += 1
 	else:
-		if replay_buffer.size() > 0:
-			var frame_data = replay_buffer[replay_index]
+		if replay_count > 0:
+			var start_idx: int = (replay_write_idx - replay_count + REPLAY_BUFFER_CAPACITY) % REPLAY_BUFFER_CAPACITY if replay_count >= REPLAY_BUFFER_CAPACITY else 0
+			replay_index = (start_idx + replay_play_offset) % replay_buffer.size()
+			var frame_data: Dictionary = replay_buffer[replay_index]
 			for id in frame_data:
 				var node = instance_from_id(id)
-				if node:
-					var data = frame_data[id]
+				if node != null:
+					var data: Dictionary = frame_data[id]
 					if data["type"] == "skater":
 						node.global_position = data["position"]
 						node.rotation = data["rotation"]
 						node.z_index = data["z_index"]
-						var sprite = node.get_node_or_null("Sprite")
-						if sprite:
-							sprite.texture = data["texture"]
+						var sprite: Sprite2D = node.sprite if (node is Skater or node is Referee) else (node.get_node_or_null("Sprite") as Sprite2D)
+						if sprite != null:
+							if sprite.texture != data["texture"]:
+								sprite.texture = data["texture"]
 							sprite.position = data["sprite_pos"]
 							sprite.region_rect = data["region_rect"]
 							sprite.flip_h = data["flip_h"]
 							sprite.modulate = data["modulate"]
 							if node is Skater:
-								node.current_anim_name = data.get("anim_name", "Skate Left")
-								var grabbed_id: int = data.get("grabbed_id", 0)
+								var anim_name: String = data.get("anim_name", "Skate Left")
+								var frame_idx: int = int(data.get("frame", 0))
+								var variant_idx: int = int(data.get("variant_idx", 0))
+								node.current_anim_name = anim_name
+								var grabbed_id: int = int(data.get("grabbed_id", 0))
 								var grab_target = instance_from_id(grabbed_id) if grabbed_id != 0 else null
 								if grab_target != null and is_instance_valid(grab_target) and grab_target is Skater:
 									node.replay_grab_target = grab_target
 								else:
 									node.replay_grab_target = null
-								if sprite.material is ShaderMaterial:
-									var mat: ShaderMaterial = sprite.material
-									mat.set("shader_parameter/draw_logo", data.get("draw_logo", false))
-									mat.set("shader_parameter/draw_number", data.get("draw_number", false))
-									mat.set("shader_parameter/logo_pos", data.get("logo_pos", Vector2.ZERO))
-									mat.set("shader_parameter/logo_offset_x", data.get("logo_offset_x", 0.0))
-									mat.set("shader_parameter/overlay_rotation", data.get("overlay_rotation", 0.0))
-									mat.set("shader_parameter/overlay_flip_x", data.get("overlay_flip_x", false))
-									if data.has("replace_skin"):
-										mat.set("shader_parameter/replace_skin", data["replace_skin"])
-									if data.has("replace_nose"):
-										mat.set("shader_parameter/replace_nose", data["replace_nose"])
-									if data.has("replace_eye"):
-										mat.set("shader_parameter/replace_eye", data["replace_eye"])
-									if data.has("number_tex"):
-										mat.set("shader_parameter/number_tex", data["number_tex"])
+								node.apply_replay_appearance(variant_idx, anim_name, frame_idx, data["flip_h"])
 					elif data["type"] == "puck":
 						if node.posessor:
 							node.posessor.puck = null
@@ -1366,9 +1476,9 @@ func _physics_process(_delta: float) -> void:
 						node.rotation = data["rotation"]
 						node.visible = data["visible"]
 
-			replay_index += 1
-			if replay_index >= replay_buffer.size():
-				replay_index = 0
+			replay_play_offset += 1
+			if replay_play_offset >= replay_count:
+				replay_play_offset = 0
 
 
 func setup_ui() -> void:
@@ -1553,20 +1663,32 @@ func hide_goal_banner() -> void:
 		goal_banner_panel.visible = false
 
 
+func _apply_pp_hud(visible_flag: bool, text: String = "", border_color: Color = Color.WHITE) -> void:
+	if visible_flag != _last_pp_visible:
+		pp_panel.visible = visible_flag
+		_last_pp_visible = visible_flag
+	if not visible_flag:
+		return
+	if text != _last_pp_text:
+		pp_label.text = text
+		_last_pp_text = text
+	if border_color != _last_pp_border_color:
+		var style: StyleBoxFlat = pp_panel.get_theme_stylebox("panel") as StyleBoxFlat
+		if style:
+			style.border_color = border_color
+		_last_pp_border_color = border_color
+
+
 func _update_power_play_hud() -> void:
 	if pp_panel == null or pp_label == null:
 		return
 	if shootout_active:
-		pp_panel.visible = false
+		_apply_pp_hud(false)
 		return
 
 	if delayed_penalty_offender != null and is_instance_valid(delayed_penalty_offender):
 		var adv_team: String = StatBook.TEAMS[Globals.away_team_index if delayed_penalty_offender.home_team else Globals.home_team_index]["name"]
-		pp_label.text = "DELAYED PENALTY  |  %s %dv%d" % [adv_team, current_skaters_per_team + 1, current_skaters_per_team]
-		var style: StyleBoxFlat = pp_panel.get_theme_stylebox("panel") as StyleBoxFlat
-		if style:
-			style.border_color = Color(1.0, 0.8, 0.1)
-		pp_panel.visible = true
+		_apply_pp_hud(true, "DELAYED PENALTY  |  %s %dv%d" % [adv_team, current_skaters_per_team + 1, current_skaters_per_team], Color(1.0, 0.8, 0.1))
 		return
 
 	var home_active: int = 0
@@ -1593,66 +1715,66 @@ func _update_power_play_hud() -> void:
 			boost_max = s.morale_boost_timer
 			boost_team = 0 if s.home_team else 1
 
-	var style: StyleBoxFlat = pp_panel.get_theme_stylebox("panel") as StyleBoxFlat
 	if home_active > away_active and away_min_pen < INF:
 		var secs: int = int(ceil(away_min_pen))
 		var hname: String = StatBook.TEAMS[Globals.home_team_index]["name"]
-		pp_label.text = "%s PP  %dv%d  0:%02d" % [hname, home_active, away_active, secs]
-		if style:
-			style.border_color = Globals.home_color
-		pp_panel.visible = true
+		_apply_pp_hud(true, "%s PP  %dv%d  0:%02d" % [hname, home_active, away_active, secs], Globals.home_color)
 	elif away_active > home_active and home_min_pen < INF:
 		var secs: int = int(ceil(home_min_pen))
 		var aname: String = StatBook.TEAMS[Globals.away_team_index]["name"]
-		pp_label.text = "%s PP  %dv%d  0:%02d" % [aname, away_active, home_active, secs]
-		if style:
-			style.border_color = Globals.away_color
-		pp_panel.visible = true
+		_apply_pp_hud(true, "%s PP  %dv%d  0:%02d" % [aname, away_active, home_active, secs], Globals.away_color)
 	elif home_min_pen < INF and away_min_pen < INF:
 		var secs: int = int(ceil(minf(home_min_pen, away_min_pen)))
-		pp_label.text = "%dv%d  0:%02d" % [home_active, away_active, secs]
-		if style:
-			style.border_color = Color(0.85, 0.85, 0.9)
-		pp_panel.visible = true
+		_apply_pp_hud(true, "%dv%d  0:%02d" % [home_active, away_active, secs], Color(0.85, 0.85, 0.9))
 	elif boost_max > 0.0 and boost_team != -1:
 		var bname: String = StatBook.TEAMS[Globals.home_team_index if boost_team == 0 else Globals.away_team_index]["name"]
-		pp_label.text = "MOMENTUM BOOST: %s  0:%02d" % [bname, int(ceil(boost_max))]
-		if style:
-			style.border_color = Color(1.0, 0.85, 0.2)
-		pp_panel.visible = true
+		_apply_pp_hud(true, "MOMENTUM BOOST: %s  0:%02d" % [bname, int(ceil(boost_max))], Color(1.0, 0.85, 0.2))
 	else:
-		pp_panel.visible = false
+		_apply_pp_hud(false)
 
 
 func update_ui() -> void:
-	score_label.text = "%d - %d" % [home_score, away_score]
+	if home_score != _last_score_home or away_score != _last_score_away:
+		_last_score_home = home_score
+		_last_score_away = away_score
+		score_label.text = "%d - %d" % [home_score, away_score]
+
+	var new_period_text: String
+	var new_timer_text: String
 	var mode_tag: String = ""
 	if active_game_mode != Globals.GameMode.STANDARD_5V5 and not is_shootout_only:
 		mode_tag = " (%s)" % str(Globals.get_game_mode_info(active_game_mode).get("short", ""))
 	if shootout_active:
-		period_label.text = "SHOOTOUT"
-		timer_label.text = "0:%02d" % maxi(0, int(ceil(shootout_shot_clock)))
+		new_period_text = "SHOOTOUT"
+		new_timer_text = "0:%02d" % maxi(0, int(ceil(shootout_shot_clock)))
 	elif anim_manager != null and anim_manager.current_phase == AnimationManager.Phase.INTERMISSION_MITES:
-		period_label.text = "1st Intermission"
-		timer_label.text = "MITES"
+		new_period_text = "1st Intermission"
+		new_timer_text = "MITES"
 	elif current_period == 4:
 		var ot_tag: String = "%dv%d" % [current_skaters_per_team, current_skaters_per_team]
 		if puck_count > 1:
 			ot_tag += " • 2-Puck"
-		period_label.text = "OT (%s)" % ot_tag if ot_is_3v3 else ("OT" + mode_tag)
+		new_period_text = "OT (%s)" % ot_tag if ot_is_3v3 else ("OT" + mode_tag)
 		var mins = int(time_remaining / 60)
 		var secs = int(time_remaining) % 60
-		timer_label.text = "%d:%02d" % [mins, secs]
+		new_timer_text = "%d:%02d" % [mins, secs]
 	elif current_period > 4:
-		period_label.text = ("OT %d" % (current_period - 3)) + mode_tag
+		new_period_text = ("OT %d" % (current_period - 3)) + mode_tag
 		var mins = int(time_remaining / 60)
 		var secs = int(time_remaining) % 60
-		timer_label.text = "%d:%02d" % [mins, secs]
+		new_timer_text = "%d:%02d" % [mins, secs]
 	else:
-		period_label.text = ("Period %d" % current_period) + mode_tag
+		new_period_text = ("Period %d" % current_period) + mode_tag
 		var mins = int(time_remaining / 60)
 		var secs = int(time_remaining) % 60
-		timer_label.text = "%d:%02d" % [mins, secs]
+		new_timer_text = "%d:%02d" % [mins, secs]
+
+	if new_period_text != _last_period_text:
+		_last_period_text = new_period_text
+		period_label.text = new_period_text
+	if new_timer_text != _last_timer_text:
+		_last_timer_text = new_timer_text
+		timer_label.text = new_timer_text
 
 	_update_power_play_hud()
 

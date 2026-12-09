@@ -107,11 +107,16 @@ var hint_label: Label = null
 var callout_timer: float = 0.0
 
 
+func _ready() -> void:
+	set_physics_process(false)
+
+
 func start_fight(skater1, skater2, mgr: Manager) -> void:
 	if active or skater1 == null or skater2 == null or mgr == null:
 		return
 	manager = mgr
 	active = true
+	set_physics_process(true)
 	stage = "intro"
 	stage_timer = 1.15
 	brawl_timer = 18.0
@@ -215,9 +220,9 @@ func start_fight(skater1, skater2, mgr: Manager) -> void:
 			ref.target_pos = center_pos + Vector2(0, -140)
 
 	# Crowd stands up!
-	for child in manager.get_children():
-		if child is Fan and not child.missing:
-			child.stand(360)
+	for fan in manager.active_fans:
+		if is_instance_valid(fan):
+			fan.stand(360)
 
 	Globals.play_sound_at("Grab", center_pos)
 	_build_ui()
@@ -844,6 +849,7 @@ func _clear_dropped_sticks(immediate: bool = false) -> void:
 func _finish_fight() -> void:
 	var is_ref_fight: bool = (fighter_a is Referee) or (fighter_b is Referee)
 	active = false
+	set_physics_process(false)
 	_clear_ui()
 	_clear_dropped_sticks(false)
 

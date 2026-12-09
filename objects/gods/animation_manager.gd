@@ -296,9 +296,9 @@ func set_phase(new_phase: Phase) -> void:
 			phase_timer = randf_range(3.5, 6.5)
 			($"../../Boards/BoardsCollision").disabled = false
 			if manager:
-				for child in manager.get_children():
-					if child is Goalie and child.pulled:
-						child.return_to_net()
+				for g in manager.goalies:
+					if is_instance_valid(g) and g.pulled:
+						g.return_to_net()
 			skaters = get_tree().get_nodes_in_group("skaters")
 			var team_has_penalty = false
 			for s in skaters:
@@ -433,9 +433,9 @@ func set_phase(new_phase: Phase) -> void:
 			if manager and manager.has_method("cancel_delayed_penalty"):
 				manager.cancel_delayed_penalty()
 			if manager:
-				for child in manager.get_children():
-					if child is Goalie and child.pulled:
-						child.return_to_net()
+				for g in manager.goalies:
+					if is_instance_valid(g) and g.pulled:
+						g.return_to_net()
 			for s in skaters:
 				if "anim_state" in s:
 					if s.is_out_of_play():

@@ -62,11 +62,6 @@ func _ready() -> void:
 		bench_sprites.append(sprite)
 
 
-# Called every frame. 'delta' is the elapsed time since the previous frame.
-func _process(_delta: float) -> void:
-	pass
-
-
 func set_bench_skater_profile(slot_index: int, profile: Dictionary) -> void:
 	if slot_index < 0 or slot_index >= bench_sprites.size():
 		return

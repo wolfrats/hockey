@@ -9,10 +9,18 @@ var player_index: int = -1
 
 var prev_button_state = {}
 var cur_button_state = {}
+var _last_health_ratio: float = -1.0
+var _circle_fill_mat: ShaderMaterial = null
+var _pointer_node: Sprite2D = null
+var _angle_node: Line2D = null
 
 func _ready() -> void:
-	if has_node("CircleFill") and $CircleFill.material:
-		$CircleFill.material = $CircleFill.material.duplicate()
+	_pointer_node = get_node_or_null("Pointer") as Sprite2D
+	_angle_node = get_node_or_null("Angle") as Line2D
+	var cf := get_node_or_null("CircleFill") as Sprite2D
+	if cf != null and cf.material != null:
+		cf.material = cf.material.duplicate()
+		_circle_fill_mat = cf.material as ShaderMaterial
 
 func _update_buttons() -> void:
 	if device_id == -1 or device_id == Globals.DEVICE_KEYBOARD_1:
@@ -127,22 +135,21 @@ func _physics_process(_delta: float) -> void:
 	if not skater:
 		return
 	global_position = skater.global_position#global_position.lerp(skater.global_position, 0.1)
-	if has_node("CircleFill") and $CircleFill.material is ShaderMaterial:
-		var health_ratio = 1.0
+	if _circle_fill_mat != null:
+		var health_ratio: float = 1.0
 		if "health" in skater and "statbook" in skater and skater.statbook and skater.statbook.max_health > 0:
-			health_ratio = clamp(skater.health / skater.statbook.max_health, 0.0, 1.0)
-		$CircleFill.material.set_shader_parameter("health", health_ratio)
+			health_ratio = clampf(skater.health / skater.statbook.max_health, 0.0, 1.0)
+		if not is_equal_approx(health_ratio, _last_health_ratio):
+			_last_health_ratio = health_ratio
+			_circle_fill_mat.set_shader_parameter("health", health_ratio)
 	_update_pointer()
 	if allow_swap and is_action_just_pressed_custom("swap"):
 		var team_node = "Team1" if skater.home_team else "Team2"
 		var siblings = Globals.manager.get_node(team_node).get_children()
-		if Globals.allow_goalie_control:
-			var manager = Globals.manager
-			if manager:
-				for child in manager.get_children():
-					if child is Goalie and child.home_team == skater.home_team and not child.pulled:
-						if not siblings.has(child):
-							siblings.append(child)
+		if Globals.allow_goalie_control and Globals.manager != null:
+			var g: Goalie = Globals.manager.get_team_goalie(skater.home_team)
+			if g != null and not g.pulled and not siblings.has(g):
+				siblings.append(g)
 
 		var num_siblings = siblings.size()
 		var current_idx = siblings.find(skater)
@@ -266,9 +273,9 @@ func handle(_delta: float, cur_skater) -> void:
 
 
 func _update_pointer() -> void:
-	if not has_node("Pointer"):
+	if _pointer_node == null:
 		return
-	var pointer = $Pointer
+	var pointer = _pointer_node
 	var viewport = get_viewport()
 	var canvas_transform = viewport.get_canvas_transform()
 	var screen_pos = canvas_transform * global_position

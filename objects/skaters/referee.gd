@@ -74,7 +74,22 @@ func _ready() -> void:
 	delayed_signal_label.label_settings.outline_size = 5
 	delayed_signal_label.label_settings.outline_color = Color.BLACK
 	add_child(delayed_signal_label)
+	sprite.region_enabled = true
+	_init_cone_polygon()
 	_update_cone_visuals()
+
+
+func _init_cone_polygon() -> void:
+	if not sight_polygon:
+		return
+	var points := PackedVector2Array()
+	points.append(Vector2.ZERO)
+	var num_segments: int = 10
+	var start_angle: float = -cone_angle * 0.5
+	for i in range(num_segments + 1):
+		var a: float = start_angle + cone_angle * (float(i) / float(num_segments))
+		points.append(Vector2(cos(a), sin(a)) * cone_radius)
+	sight_polygon.polygon = points
 
 func home() -> void:
 	needs_reset = true
@@ -175,11 +190,13 @@ func _physics_process(delta: float) -> void:
 	if not Globals.referee_textures.has(anim_name):
 		return
 
-	sprite.texture = Globals.referee_textures[anim_name]
+	var target_tex: Texture2D = Globals.referee_textures[anim_name]
+	if sprite.texture != target_tex:
+		sprite.texture = target_tex
 
-	var spacing = 192
-	sprite.region_rect = Rect2(frame * spacing, 0, 192, 192)
-	sprite.region_enabled = true
+	var target_region := Rect2(frame * 192, 0, 192, 192)
+	if sprite.region_rect != target_region:
+		sprite.region_rect = target_region
 
 	skate_dir = skate_dir.lerp(self.linear_velocity, 0.03)
 
@@ -197,22 +214,13 @@ func _update_cone_visuals():
 		return
 	sight_polygon.visible = true
 
-	var facing_dir = linear_velocity.normalized()
-	if facing_dir.length_squared() < 0.1:
-		facing_dir = last_move.normalized()
-	if facing_dir.length_squared() < 0.1:
+	var facing_dir: Vector2 = linear_velocity
+	if facing_dir.length_squared() < 0.01:
+		facing_dir = last_move
+	if facing_dir.length_squared() < 0.01:
 		facing_dir = Vector2.RIGHT
 
-	var points = PackedVector2Array()
-	points.append(Vector2.ZERO)
-	var num_segments = 10
-	var base_angle = facing_dir.angle()
-	var start_angle = base_angle - cone_angle / 2.0
-
-	for i in range(num_segments + 1):
-		var a = start_angle + cone_angle * (float(i) / num_segments)
-		points.append(Vector2(cos(a), sin(a)) * cone_radius)
-	sight_polygon.polygon = points
+	sight_polygon.rotation = facing_dir.angle()
 
 func is_in_cone(point: Vector2) -> bool:
 	if knocked_over > Globals.ticks:

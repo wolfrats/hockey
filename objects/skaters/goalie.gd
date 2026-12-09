@@ -25,6 +25,7 @@ var block_timer: float = 0.0
 
 var original_x: float
 var bump_offset: Vector2 = Vector2.ZERO
+@onready var sprite: Sprite2D = $Sprite
 
 func home() -> void:
 	needs_reset = true
@@ -92,31 +93,29 @@ func _ready() -> void:
 	# add_to_group("skaters")
 	home_x = global_position.x
 	prev_position = global_position
-	$Sprite.texture = $Sprite.texture.duplicate()
-	#$Sprite.texture.atlas = $Sprite.texture.atlas.duplicate()
 	var team_index: int = Globals.home_team_index if home_team else Globals.away_team_index
 	if home_team:
-		$Sprite.texture = Globals.home_goalie_textures["Stand"]
-		$Sprite.material = Globals.home_shader_material.duplicate()
+		sprite.texture = Globals.home_goalie_textures["Stand"]
+		sprite.material = Globals.home_shader_material.duplicate()
 	else:
-		$Sprite.texture = Globals.away_goalie_textures["Stand"]
-		$Sprite.material = Globals.away_shader_material.duplicate()
-	$Sprite.flip_h = home_team
+		sprite.texture = Globals.away_goalie_textures["Stand"]
+		sprite.material = Globals.away_shader_material.duplicate()
+	sprite.flip_h = home_team
 	var profile: Dictionary = Globals.get_goalie_profile(team_index)
-	jersey_number = Globals.apply_player_profile($Sprite.material, profile)
+	jersey_number = Globals.apply_player_profile(sprite.material, profile)
 	skater_name = str(profile.get("name", "Goalie #%d" % jersey_number))
 	if Stats.TEAMS[team_index].name == "Giants":
-		$Sprite.scale *= 1.8
+		sprite.scale *= 1.8
 		$CollisionShape2D.scale *= 1.8
 
 # Called every frame. 'delta' is the elapsed time since the previous frame.
 func _process(delta: float) -> void:
-	var anim_name = "Stand"
-	$Sprite.region_rect.position.x = 0
+	var anim_name: String = "Stand"
+	var region_x: float = 0.0
 	if block_timer > 0:
 		block_timer -= delta
 		anim_name = "Block Puck"
-		$Sprite.position = Vector2.ZERO
+		sprite.position = Vector2.ZERO
 	elif bump_timer > 0:
 		bump_timer -= delta
 		anim_name = "Bump Player"
@@ -126,24 +125,26 @@ func _process(delta: float) -> void:
 		if t > 0.5:
 			# Moving towards offset
 			var p = (1.0 - t) * 2.0
-			$Sprite.position = bump_offset * p
+			sprite.position = bump_offset * p
 		else:
 			# Moving back to zero
 			var p = t * 2.0
-			$Sprite.position = bump_offset * p
-	elif (global_position - prev_position).length() > 1:
+			sprite.position = bump_offset * p
+	elif (global_position - prev_position).length_squared() > 1.0:
 		anim_name = "Skate"
-		$Sprite.position = Vector2.ZERO
-		$Sprite.region_rect.position.x = (int(Globals.ticks / 10.0) % 6) * 192
+		sprite.position = Vector2.ZERO
+		region_x = float((int(Globals.ticks / 10.0) % 6) * 192)
 	else:
-		$Sprite.position = Vector2.ZERO
+		sprite.position = Vector2.ZERO
 
-	if home_team:
-		if Globals.home_goalie_textures.has(anim_name):
-			$Sprite.texture = Globals.home_goalie_textures[anim_name]
-	else:
-		if Globals.away_goalie_textures.has(anim_name):
-			$Sprite.texture = Globals.away_goalie_textures[anim_name]
+	if sprite.region_rect.position.x != region_x:
+		sprite.region_rect.position.x = region_x
+
+	var goalie_tex_dict: Dictionary = Globals.home_goalie_textures if home_team else Globals.away_goalie_textures
+	if goalie_tex_dict.has(anim_name):
+		var target_tex: Texture2D = goalie_tex_dict[anim_name]
+		if sprite.texture != target_tex:
+			sprite.texture = target_tex
 	prev_position = global_position
 func _physics_process(delta: float) -> void:
 	if ghost:

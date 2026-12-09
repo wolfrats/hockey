@@ -46,10 +46,12 @@ var shot_followthrough_until: int = 0
 var shot_followthrough_flip_h: bool = false
 const PENALTY_STATES = ["entering_penalty", "in_penalty", "leaving_penalty", "return_from_penalty"]
 const GRAB_FABRIC_SCRIPT = preload("res://objects/skaters/grab_fabric.gd")
+const ICESPLUTTER_SCENE = preload("res://objects/environment/icesplutter.tscn")
 
 var damage_tween: Tween
 var skater_size: String = "medium"
 var current_anim_name: String = "Skate Left"
+var current_frame: int = 0
 var replay_grab_target: Skater = null
 var grab_fabric: Node2D = null
 var skater_slot_index: int = -1
@@ -57,6 +59,15 @@ var skater_variants: Array = []
 var active_variant_index: int = 0
 var swapped_this_shift: bool = false
 var active_bench: Node = null
+
+@onready var sprite: Sprite2D = $Sprite
+var _collision_layer_4_disabled: bool = false
+var _last_logo_anim: String = ""
+var _last_logo_frame: int = -1
+var _last_logo_flip: bool = false
+var _last_applied_variant: int = -1
+var _cached_jersey_color: Color = Color.WHITE
+var _has_cached_jersey_color: bool = false
 
 enum LookDir {
 	SIDE,
@@ -87,10 +98,16 @@ func _ready() -> void:
 	# The texture itself will be updated dynamically in _physics_process based on animation state
 	if home_team:
 		facing_dir = Vector2(1, 0)
-		$Sprite.material = Globals.home_shader_material.duplicate()
+		sprite.material = Globals.home_shader_material.duplicate()
 	else:
 		facing_dir = Vector2(-1, 0)
-		$Sprite.material = Globals.away_shader_material.duplicate()
+		sprite.material = Globals.away_shader_material.duplicate()
+	if sprite.material is ShaderMaterial:
+		var shader_shirt = sprite.material.get_shader_parameter("replace_shirt")
+		if shader_shirt is Color:
+			_cached_jersey_color = shader_shirt
+			_has_cached_jersey_color = true
+	sprite.region_enabled = true
 
 	skater_variants = Globals.get_skater_variants(team_index, index)
 	active_variant_index = 0
@@ -123,9 +140,24 @@ func _ready() -> void:
 func apply_active_appearance() -> void:
 	if skater_variants.is_empty():
 		return
-	var profile: Dictionary = skater_variants[active_variant_index % skater_variants.size()]
-	jersey_number = Globals.apply_player_profile($Sprite.material, profile)
+	var variant_idx: int = active_variant_index % skater_variants.size()
+	var profile: Dictionary = skater_variants[variant_idx]
+	jersey_number = Globals.apply_player_profile(sprite.material, profile)
 	skater_name = str(profile.get("name", "Skater #%d" % jersey_number))
+	_last_applied_variant = variant_idx
+
+
+func apply_replay_appearance(variant_idx: int, anim_name: String, frame: int, flip_h: bool) -> void:
+	if not skater_variants.is_empty():
+		var wrapped_idx: int = variant_idx % skater_variants.size()
+		if wrapped_idx != _last_applied_variant:
+			Globals.apply_player_profile(sprite.material, skater_variants[wrapped_idx])
+			_last_applied_variant = wrapped_idx
+	if anim_name != _last_logo_anim or frame != _last_logo_frame or flip_h != _last_logo_flip:
+		Globals.apply_logo_offset(sprite.material, anim_name, frame, flip_h)
+		_last_logo_anim = anim_name
+		_last_logo_frame = frame
+		_last_logo_flip = flip_h
 
 func get_team_index() -> int:
 	return Globals.home_team_index if home_team else Globals.away_team_index
@@ -256,9 +288,6 @@ func penalty(duration: float, major: bool = false) -> void:
 		puck = null
 	if not spring.node_b.is_empty():
 		spring.node_b = NodePath("")
-
-func _process(_delta: float) -> void:
-	pass
 
 func is_in_penalty() -> bool:
 	return anim_state in PENALTY_STATES
@@ -440,23 +469,21 @@ func get_jersey_anchor_info() -> Dictionary:
 
 
 func get_jersey_color() -> Color:
-	if $Sprite.material is ShaderMaterial:
-		var shader_shirt = $Sprite.material.get_shader_parameter("replace_shirt")
-		if shader_shirt is Color:
-			return shader_shirt
+	if _has_cached_jersey_color:
+		return _cached_jersey_color
 	return Globals.home_color if home_team else Globals.away_color
 
 
 func get_sprite_modulate() -> Color:
-	return $Sprite.modulate
+	return sprite.modulate
 
 
 func get_sprite_global_y() -> float:
-	return $Sprite.global_position.y
+	return sprite.global_position.y
 
 
 func get_sprite_scale() -> Vector2:
-	return $Sprite.scale
+	return sprite.scale
 
 func do_grab(is_just_pressed: bool = true) -> void:
 	if is_out_of_play() or anim_state == "fighting" or anim_state == "fight_spectate":
@@ -511,7 +538,9 @@ func take_damage(damage: float, color: Color = Color(1, 0, 0)) -> void:
 			puck.shoot(name, Vector2.ZERO)
 
 func _physics_process(delta: float) -> void:
-	set_collision_layer_value(4, true)
+	if _collision_layer_4_disabled:
+		set_collision_layer_value(4, true)
+		_collision_layer_4_disabled = false
 	if puck and puck.posessor != self:
 		puck = null
 	if Globals.manager.is_replay:
@@ -846,18 +875,24 @@ func _physics_process(delta: float) -> void:
 		z_index = 2 if fight_anim_override != "Die 1" else -1
 
 	current_anim_name = anim_name
-	
-	if home_team:
-		if Globals.home_textures[skater_size].has(anim_name):
-			$Sprite.texture = Globals.home_textures[skater_size][anim_name]
-	else:
-		if Globals.away_textures[skater_size].has(anim_name):
-			$Sprite.texture = Globals.away_textures[skater_size][anim_name]
+	current_frame = frame
 
-	var spacing = 192
-	$Sprite.region_rect = Rect2(frame * spacing, 0, 192, 192) #statbook.sprite_index
-	$Sprite.region_enabled = true
-	Globals.apply_logo_offset($Sprite.material, anim_name, frame, $Sprite.flip_h)
+	var target_tex: Texture2D = null
+	var team_tex_dict: Dictionary = Globals.home_textures[skater_size] if home_team else Globals.away_textures[skater_size]
+	if team_tex_dict.has(anim_name):
+		target_tex = team_tex_dict[anim_name]
+	if target_tex != null and sprite.texture != target_tex:
+		sprite.texture = target_tex
+
+	var target_region := Rect2(frame * 192, 0, 192, 192)
+	if sprite.region_rect != target_region:
+		sprite.region_rect = target_region
+	var cur_flip: bool = sprite.flip_h
+	if anim_name != _last_logo_anim or frame != _last_logo_frame or cur_flip != _last_logo_flip:
+		Globals.apply_logo_offset(sprite.material, anim_name, frame, cur_flip)
+		_last_logo_anim = anim_name
+		_last_logo_frame = frame
+		_last_logo_flip = cur_flip
 	if abs(last_move.angle_to(linear_velocity)) > 3.1 and Globals.ticks > scrape_counter:
 		#var s: Icesputter = preload("res://objects/environment/icesplutter.tscn").instantiate()
 		#Globals.manager.add_child(s)
@@ -889,6 +924,7 @@ func passPuck(dir: Vector2, power: float) -> void:
 	if puck:
 		puck.passPuck(name, vec)
 		set_collision_layer_value(4, false)
+		_collision_layer_4_disabled = true
 		Globals.play_sound_at("HitSlow", global_position)
 
 func shoot(dir: Vector2, power: float, inaccuracy_modifier: float = 1) -> void:
@@ -900,20 +936,21 @@ func shoot(dir: Vector2, power: float, inaccuracy_modifier: float = 1) -> void:
 		puck.shoot(name, vec2)
 		puck = null
 		set_collision_layer_value(4, false)
+		_collision_layer_4_disabled = true
 		if power > 0.66:
 			shot_followthrough_start = Globals.ticks
 			shot_followthrough_until = Globals.ticks + 16
 			if absf(dir.x) > 0.01:
 				shot_followthrough_flip_h = (dir.x > 0.0)
 			else:
-				shot_followthrough_flip_h = $Sprite.flip_h
+				shot_followthrough_flip_h = sprite.flip_h
 		if power < 0.33:
 			Globals.play_sound_at("HitSlow", global_position)
 		elif power < 0.90:
 			Globals.play_sound_at("HitMedium", global_position)
 		else:
 			Globals.play_sound_at("HitFast", global_position)
-		var s: GPUParticles2D = preload("res://objects/environment/icesplutter.tscn").instantiate()
+		var s: GPUParticles2D = ICESPLUTTER_SCENE.instantiate()
 		Globals.manager.add_child(s)
 		s.global_position = (global_position + dir.normalized() * 16)
 

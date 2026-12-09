@@ -37,11 +37,13 @@ var ui_sub: Label = null
 
 func _ready() -> void:
 	y_sort_enabled = true
+	set_physics_process(false)
 
 func start_mites(mgr: Manager) -> void:
 	stop_mites()
 	manager = mgr
 	active = true
+	set_physics_process(true)
 	home_score = 0
 	away_score = 0
 	celly_timer = 0.0
@@ -60,6 +62,7 @@ func start_mites(mgr: Manager) -> void:
 
 func stop_mites() -> void:
 	active = false
+	set_physics_process(false)
 	mites.clear()
 	puck_carrier_idx = -1
 	puck_node = null
@@ -159,6 +162,9 @@ func _spawn_mites_teams() -> void:
 				"wander_offset": Vector2(randf_range(-55.0, 55.0), randf_range(-55.0, 55.0)),
 				"wander_timer": randf_range(0.5, 2.0),
 				"speed": randf_range(125.0, 165.0) if role != "goalie" else 135.0,
+				"last_anim": "",
+				"last_frame": -1,
+				"last_flip": false,
 			}
 			mites.append(mite)
 
@@ -499,7 +505,13 @@ func _update_mite_visual(m: Dictionary, celebrating: bool) -> void:
 		else:
 			anim_name = "Skate Left"
 
-	sprite.flip_h = flip_h
-	sprite.texture = Globals.skater_texture("light", anim_name)
-	sprite.region_rect = Rect2(frame * 192, 0, 192, 192)
-	Globals.apply_logo_offset(sprite.material, anim_name, frame, flip_h)
+	if anim_name != m["last_anim"] or frame != m["last_frame"] or flip_h != m["last_flip"]:
+		sprite.flip_h = flip_h
+		var target_tex: Texture2D = Globals.skater_texture("light", anim_name)
+		if sprite.texture != target_tex:
+			sprite.texture = target_tex
+		sprite.region_rect = Rect2(frame * 192, 0, 192, 192)
+		Globals.apply_logo_offset(sprite.material, anim_name, frame, flip_h)
+		m["last_anim"] = anim_name
+		m["last_frame"] = frame
+		m["last_flip"] = flip_h

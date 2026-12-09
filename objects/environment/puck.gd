@@ -39,15 +39,36 @@ var pass_through_cooldowns: Dictionary[int, float] = {}
 var _prev_collision_pos: Vector2 = Vector2.ZERO
 var _has_prev_collision_pos: bool = false
 var _prev_speed: float = 0.0
+var _sprite: Node2D = null
+var _collision_shape: CollisionShape2D = null
+var _collision_radius: float = 16.0
+var _trail: PuckTrail = null
+var _pointer: Sprite2D = null
+var _pointer_above: Sprite2D = null
+var _mask_4_enabled: bool = true
 
 func _ready() -> void:
 	initial_position = global_position
 	reset_position = initial_position
+	_sprite = get_node_or_null("Sprite") as Node2D
+	_collision_shape = get_node_or_null("CollisionShape2D") as CollisionShape2D
+	_trail = get_node_or_null("Trail") as PuckTrail
+	_pointer = get_node_or_null("Pointer") as Sprite2D
+	_pointer_above = get_node_or_null("PointerAbove") as Sprite2D
+	if _collision_shape != null and _collision_shape.shape is CircleShape2D:
+		var circle := _collision_shape.shape as CircleShape2D
+		var scale_abs := _collision_shape.global_scale.abs()
+		_collision_radius = circle.radius * maxf(scale_abs.x, scale_abs.y)
 
 func get_visual_position() -> Vector2:
-	if has_node("Sprite"):
-		return $Sprite.global_position + Vector2(4.0, 2.0)
+	if _sprite != null:
+		return _sprite.global_position + Vector2(4.0, 2.0)
 	return global_position + Vector2(0.0, 38.0)
+
+func _get_self_collision_center() -> Vector2:
+	if _collision_shape != null:
+		return _collision_shape.global_position
+	return global_position
 
 func home(target_pos: Vector2 = Vector2.INF) -> void:
 	reset_position = target_pos if (is_finite(target_pos.x) and is_finite(target_pos.y)) else initial_position
@@ -82,7 +103,7 @@ func _step_net_crossing_segment(from_pos: Vector2, to_pos: Vector2) -> void:
 			_net_entry_states[goal_id] = goal.evaluate_net_step(prev_state, from_pos, to_pos)
 
 func update_net_crossing() -> void:
-	var curr_pos: Vector2 = _get_body_collision_circle(self)["center"]
+	var curr_pos: Vector2 = _get_self_collision_center()
 	if _has_last_net_check_pos:
 		if _last_net_check_pos.distance_squared_to(curr_pos) < 0.0001:
 			return
@@ -160,9 +181,8 @@ func _get_body_collision_circle(body: Node2D) -> Dictionary:
 	return {"center": body.global_position, "radius": 16.0}
 
 func _check_fast_shot_pass_through(impact_speed: float) -> void:
-	var puck_circle := _get_body_collision_circle(self)
-	var curr_pos: Vector2 = puck_circle["center"]
-	var puck_radius: float = puck_circle["radius"]
+	var curr_pos: Vector2 = _get_self_collision_center()
+	var puck_radius: float = _collision_radius
 	var prev_pos: Vector2 = _prev_collision_pos if _has_prev_collision_pos else curr_pos
 	var moved: bool = prev_pos.distance_squared_to(curr_pos) > 0.0001
 
@@ -213,23 +233,30 @@ func _try_fast_shot_damage(skater: Skater, impact_speed: float) -> void:
 
 func _process(delta: float) -> void:
 	if posessor:
-		freeze = true
-		($PointerAbove).visible = true
-		($CollisionShape2D).disabled = true
+		if not freeze:
+			freeze = true
+		if _pointer_above != null and not _pointer_above.visible:
+			_pointer_above.visible = true
+		if _collision_shape != null and not _collision_shape.disabled:
+			_collision_shape.disabled = true
 		self.global_position = posessor.global_position + posessor.facing_dir * 30.0
 	else:
-		($CollisionShape2D).disabled = freeze or not colidable
-		($PointerAbove).visible = false
-	if Globals.ticks > block_all:
+		var should_disable: bool = freeze or not colidable
+		if _collision_shape != null and _collision_shape.disabled != should_disable:
+			_collision_shape.disabled = should_disable
+		if _pointer_above != null and _pointer_above.visible:
+			_pointer_above.visible = false
+	if not _mask_4_enabled and Globals.ticks > block_all:
 		set_collision_mask_value(4, true)
-	var to_erase: Array[String] = []
-	for key in blocklist:
-		blocklist[key] -= delta
-		if blocklist[key] <= 0:
-			to_erase.append(key)
-
-	for key in to_erase:
-		blocklist.erase(key)
+		_mask_4_enabled = true
+	if not blocklist.is_empty():
+		var to_erase: Array[String] = []
+		for key in blocklist:
+			blocklist[key] -= delta
+			if blocklist[key] <= 0:
+				to_erase.append(key)
+		for key in to_erase:
+			blocklist.erase(key)
 
 func _physics_process(delta: float) -> void:
 	if global_position.x < -200 or global_position.x > 2200 or global_position.y < -200 or global_position.y > 1400:
@@ -244,13 +271,14 @@ func _physics_process(delta: float) -> void:
 		elif posessor != null:
 			_has_last_net_check_pos = false
 
-		var expired_cooldowns: Array[int] = []
-		for skater_id in pass_through_cooldowns:
-			pass_through_cooldowns[skater_id] -= delta
-			if pass_through_cooldowns[skater_id] <= 0.0:
-				expired_cooldowns.append(skater_id)
-		for skater_id in expired_cooldowns:
-			pass_through_cooldowns.erase(skater_id)
+		if not pass_through_cooldowns.is_empty():
+			var expired_cooldowns: Array[int] = []
+			for skater_id in pass_through_cooldowns:
+				pass_through_cooldowns[skater_id] -= delta
+				if pass_through_cooldowns[skater_id] <= 0.0:
+					expired_cooldowns.append(skater_id)
+			for skater_id in expired_cooldowns:
+				pass_through_cooldowns.erase(skater_id)
 
 		var current_speed: float = linear_velocity.length()
 		var is_launching_shot: bool = shot_active and not _shot_launched and posessor == null and colidable
@@ -271,7 +299,8 @@ func _physics_process(delta: float) -> void:
 		elif not is_launching_shot:
 			if not excepted_skaters.is_empty():
 				_clear_skater_collision_exceptions()
-			overlapping_fast_skaters.clear()
+			if not overlapping_fast_skaters.is_empty():
+				overlapping_fast_skaters.clear()
 			_has_prev_collision_pos = false
 			_prev_speed = 0.0
 
@@ -295,13 +324,13 @@ func _physics_process(delta: float) -> void:
 				_reset_shot_tracking()
 			else:
 				_update_skater_collision_exceptions(current_speed)
-				_prev_collision_pos = _get_body_collision_circle(self)["center"]
+				_prev_collision_pos = _get_self_collision_center()
 				_has_prev_collision_pos = true
 				_prev_speed = current_speed
 
-	if has_node("Trail"):
+	if _trail != null:
 		var is_possessed: bool = (posessor != null) or (is_replay and replay_possessed)
-		$Trail.step_physics(delta, get_visual_position(), linear_velocity, is_possessed, is_replay, is_visible_in_tree(), needs_reset)
+		_trail.step_physics(delta, get_visual_position(), linear_velocity, is_possessed, is_replay, is_visible_in_tree(), needs_reset)
 			
 func _build_possessor_info(skater: Skater) -> Dictionary:
 	var current_name: String = "Home AI" if skater.home_team else "Away AI"
@@ -486,9 +515,9 @@ func _integrate_forces(state: PhysicsDirectBodyState2D) -> void:
 			$Trail.clear()
 		
 func _update_pointer() -> void:
-	if not has_node("Pointer"):
+	if _pointer == null:
 		return
-	var pointer = $Pointer
+	var pointer = _pointer
 	var viewport = get_viewport()
 	var canvas_transform = viewport.get_canvas_transform()
 	var screen_pos = canvas_transform * global_position

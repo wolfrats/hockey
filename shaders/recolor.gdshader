@@ -16,16 +16,20 @@ uniform vec4 replace_4;
 uniform vec4 replace_5;
 uniform vec4 replace_6;
 
-const float precision = 0.01;
+const float precision_sq = 0.0001; // 0.01^2
 
-vec4 swap_color(vec4 color){
-	vec4 original_colors[7] = vec4[7] (original_0, original_1, original_2, original_3, original_4, original_5, original_6);
-	vec4 replace_colors[7] = vec4[7] (replace_0, replace_1, replace_2, replace_3, replace_4, replace_5, replace_6);
-	for (int i = 0; i < 7; i ++) {
-		if (distance(color, original_colors[i]) <= precision){
-			return replace_colors[i];
-		}
+vec4 swap_color(vec4 color) {
+	if (color.a <= 0.0) {
+		return color;
 	}
+	vec4 d;
+	d = color - original_0; if (dot(d, d) <= precision_sq) return replace_0;
+	d = color - original_1; if (dot(d, d) <= precision_sq) return replace_1;
+	d = color - original_2; if (dot(d, d) <= precision_sq) return replace_2;
+	d = color - original_3; if (dot(d, d) <= precision_sq) return replace_3;
+	d = color - original_4; if (dot(d, d) <= precision_sq) return replace_4;
+	d = color - original_5; if (dot(d, d) <= precision_sq) return replace_5;
+	d = color - original_6; if (dot(d, d) <= precision_sq) return replace_6;
 	return color;
 }
 

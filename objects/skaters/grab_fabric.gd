@@ -18,11 +18,13 @@ var _fill_color: Color = Color.WHITE
 var _crease_color: Color = Color.GRAY
 var _outline_color: Color = Color.BLACK
 var _time: float = 0.0
+var _grabber: Skater = null
 
 
 func _ready() -> void:
 	top_level = false
 	texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	_grabber = get_parent() as Skater
 
 
 func _clear() -> void:
@@ -32,14 +34,29 @@ func _clear() -> void:
 
 
 func _process(delta: float) -> void:
+	if _grabber == null:
+		return
+
+	# Fast path when no grab is active (95%+ of gameplay)
+	var is_replay: bool = Globals.manager != null and Globals.manager.is_replay
+	if is_replay:
+		if _grabber.replay_grab_target == null:
+			if _active:
+				_clear()
+			return
+	elif _grabber.spring == null or _grabber.spring.node_b.is_empty():
+		if _active:
+			_clear()
+		return
+
 	_time += delta
 
-	var grabber := get_parent() as RigidBody2D
-	if grabber == null or not grabber.is_visible_in_tree() or not grabber.has_method("get_visual_grab_target"):
+	var grabber: Skater = _grabber
+	if not grabber.is_visible_in_tree():
 		_clear()
 		return
 
-	var grabbed: RigidBody2D = grabber.get_visual_grab_target()
+	var grabbed: Skater = grabber.get_visual_grab_target()
 	if grabbed == null or not is_instance_valid(grabbed) or not grabbed.is_visible_in_tree():
 		_clear()
 		return
