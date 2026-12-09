@@ -15,12 +15,20 @@ shader_parameter/shirt = Color(0, 0, 0, 1)
 shader_parameter/pants = Color(0, 0, 0, 1)
 shader_parameter/skin = Vector4(0, 0, 0, 0)
 shader_parameter/nose = Vector4(0, 0, 0, 0)
+shader_parameter/eye = Vector4(0, 0, 0, 0)
 shader_parameter/replace_helmet = Color(0, 0, 0, 1)
 shader_parameter/replace_shirt = Color(0, 0, 0, 1)
 shader_parameter/replace_pants = Color(0, 0, 0, 1)
 shader_parameter/replace_sleeve = Color(0, 0, 0, 1)
 shader_parameter/replace_skin = Vector4(0, 0, 0, 0)
 shader_parameter/replace_nose = Vector4(0, 0, 0, 0)
+shader_parameter/replace_eye = Vector4(0, 0, 0, 0)
+shader_parameter/draw_logo = false
+shader_parameter/draw_number = false
+shader_parameter/logo_pos = Vector2(0, 0)
+shader_parameter/logo_offset_x = 0.0
+shader_parameter/overlay_rotation = 0.0
+shader_parameter/overlay_flip_x = false
 
 [sub_resource type="AtlasTexture" id="AtlasTexture_0eafs"]
 atlas = ExtResource("2_0eafs")

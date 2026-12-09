@@ -76,6 +76,7 @@ func _ready() -> void:
 	skater_slot_index = index
 	if index >= 0 and index < team_data["composition"].size():
 		stats = team_data["composition"][index]
+	
 	statbook = StatBook.Classes[stats]
 	skater_size = statbook.size
 	mass = statbook.weight
@@ -107,6 +108,10 @@ func _ready() -> void:
 	if stats == Stats.ClassTypes.HEAVY:
 		$Sprite.scale.x = 1.2
 		#$Sprite.scale.y = 1.1
+	if stats == StatBook.ClassTypes.GIANT:
+		$Sprite.scale.x = 2
+		$Sprite.scale.y = 2
+		$CollisionShape2D.scale = Vector2(2, 2)
 	if not Globals.manager.is_practice:
 		ai = preload("res://objects/skaters/ai.tscn").instantiate()
 		add_child(ai)

@@ -5,7 +5,8 @@ enum ClassTypes {
 	LIGHT,
 	MEDIUM,
 	HEAVY,
-	DMAN
+	DMAN,
+	GIANT
 }
 
 class StatBlock extends Node:
@@ -66,6 +67,17 @@ func _init() -> void:
 	Classes[ClassTypes.HEAVY].max_health = 130.0
 	Classes[ClassTypes.HEAVY].max_block_speed = 950.0
 	Classes[ClassTypes.HEAVY].size = "heavy"
+
+	Classes[ClassTypes.GIANT].weight = 5
+	Classes[ClassTypes.GIANT].speed = 10
+	Classes[ClassTypes.GIANT].sprite_index = 26
+	Classes[ClassTypes.GIANT].shot_power = 2.3
+	Classes[ClassTypes.GIANT].snap_power = 0.2
+	Classes[ClassTypes.GIANT].shot_variance = deg_to_rad(30)
+	Classes[ClassTypes.GIANT].check_damage = 90.0
+	Classes[ClassTypes.GIANT].max_health = 330.0
+	Classes[ClassTypes.GIANT].max_block_speed = 950.0
+	Classes[ClassTypes.GIANT].size = "heavy"
 
 
 const TEAMS = [
@@ -783,6 +795,27 @@ const TEAMS = [
 		"away_body_color": Color(255.0/255.0, 251.0/255.0, 217.0/255.0),
 		"away_foot_color": Color(1, 0.88235294117, 0),
 		"popularity": 0.50,
+		"conference": "n/a",
+		"division": "n/a",
+		"logo": 34,
+		"logo_style": 1
+	},
+	{
+		"name": "Giants",
+		"composition": [
+			ClassTypes.GIANT,
+			ClassTypes.GIANT,
+			ClassTypes.GIANT,
+			ClassTypes.GIANT,
+			ClassTypes.GIANT
+		],
+		"head_color": Color(0.62, 0.114, 0.11, 1.0),
+		"body_color": Color(0.612, 0.051, 0.059, 1.0),
+		"foot_color": Color(0.62, 0.192, 0.286, 1.0),
+		"away_head_color": Color(0.894, 0.91, 0.945, 1.0),
+		"away_body_color": Color(0.788, 0.788, 0.894, 1.0),
+		"away_foot_color": Color(0.6, 0.18, 0.373, 1.0),
+		"popularity": 0.89,
 		"conference": "n/a",
 		"division": "n/a",
 		"logo": 34,
