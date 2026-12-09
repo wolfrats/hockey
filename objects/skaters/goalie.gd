@@ -105,7 +105,9 @@ func _ready() -> void:
 	var profile: Dictionary = Globals.get_goalie_profile(team_index)
 	jersey_number = Globals.apply_player_profile($Sprite.material, profile)
 	skater_name = str(profile.get("name", "Goalie #%d" % jersey_number))
-
+	if Stats.TEAMS[team_index].name == "Giants":
+		$Sprite.scale = Vector2(1.8, 1.8)
+		$CollisionShape2D.scale = Vector2(1.8, 1.8)
 
 # Called every frame. 'delta' is the elapsed time since the previous frame.
 func _process(delta: float) -> void:
