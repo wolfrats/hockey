@@ -10,6 +10,7 @@ var line_change_btn: Button
 var volume_label: Label
 var volume_slider: HSlider
 var onscreen_check: CheckButton
+var tail_style_btn: Button
 var restart_btn: Button
 var quit_btn: Button
 var status_label: Label
@@ -117,6 +118,12 @@ func _build_ui() -> void:
 	onscreen_check.toggled.connect(_on_onscreen_toggled)
 	vbox.add_child(onscreen_check)
 
+	# Max Power Shot Tail Style Selector
+	tail_style_btn = Button.new()
+	tail_style_btn.custom_minimum_size = Vector2(0, 42)
+	tail_style_btn.pressed.connect(_on_tail_style_pressed)
+	vbox.add_child(tail_style_btn)
+
 	# Controls Reference
 	var controls_panel := PanelContainer.new()
 	var cstyle := StyleBoxFlat.new()
@@ -171,6 +178,7 @@ func open_menu() -> void:
 	volume_slider.set_value_no_signal(Globals.sfx_volume)
 	volume_label.text = "SFX Volume: %d%%" % int(round(Globals.sfx_volume * 100.0))
 	onscreen_check.set_pressed_no_signal(Globals.use_onscreen_controls)
+	_refresh_tail_style_button()
 	if controls_lbl:
 		controls_lbl.text = Globals.get_pause_controls_text()
 
@@ -222,6 +230,22 @@ func _on_volume_changed(val: float) -> void:
 
 func _on_onscreen_toggled(toggled_on: bool) -> void:
 	Globals.set_onscreen_controls_visible(toggled_on)
+
+func _refresh_tail_style_button() -> void:
+	if tail_style_btn == null:
+		return
+	tail_style_btn.text = "Max Power Tail: %s" % Globals.get_max_power_tail_label()
+	match Globals.max_power_tail_style:
+		Globals.MaxPowerTailStyle.FLAME:
+			tail_style_btn.add_theme_color_override("font_color", Color(1.0, 0.72, 0.30))
+		Globals.MaxPowerTailStyle.RAINBOW:
+			tail_style_btn.add_theme_color_override("font_color", Color(0.66, 0.92, 1.0))
+		_:
+			tail_style_btn.remove_theme_color_override("font_color")
+
+func _on_tail_style_pressed() -> void:
+	Globals.cycle_max_power_tail_style(1)
+	_refresh_tail_style_button()
 
 func _on_restart_pressed() -> void:
 	close_menu()

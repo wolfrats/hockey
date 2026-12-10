@@ -18,6 +18,18 @@ const TELEPORT_DISTANCE: float = 150.0
 const BOUNCE_ANGLE_RAD: float = 0.06 # ~3.4 degrees
 const COLLINEAR_DOT_THRESHOLD: float = 0.9992 # ~2.3 degrees
 const MIN_POINT_SPACING: float = 0.5
+const MAX_TRAIL_PARTICLES: int = 32
+
+const RAINBOW_BANDS: Array[Color] = [
+	Color(0.96, 0.14, 0.16, 1.0), # Red
+	Color(1.00, 0.50, 0.06, 1.0), # Orange
+	Color(0.98, 0.84, 0.08, 1.0), # Yellow
+	Color(0.14, 0.80, 0.26, 1.0), # Green
+	Color(0.10, 0.52, 0.98, 1.0), # Blue
+	Color(0.60, 0.18, 0.96, 1.0), # Violet
+]
+
+var tail_style: int = Globals.MaxPowerTailStyle.OFF
 
 var _points: Array[Vector2] = []
 var _current_length: float = 0.0
@@ -28,6 +40,9 @@ var _has_prev: bool = false
 var _was_replay: bool = false
 var _was_possessed: bool = false
 var _is_retracting: bool = false
+var _anim_time: float = 0.0
+var _particle_spawn_accum: float = 0.0
+var _particles: Array[Dictionary] = []
 var _tri_pts: PackedVector2Array = PackedVector2Array([Vector2.ZERO, Vector2.ZERO, Vector2.ZERO])
 var _tri_cols: PackedColorArray = PackedColorArray([Color.WHITE, Color.WHITE, Color.WHITE])
 
@@ -39,16 +54,39 @@ func _ready() -> void:
 	global_position = Vector2.ZERO
 	global_rotation = 0.0
 	global_scale = Vector2.ONE
-	
+
+
+func set_tail_style(style: int) -> void:
+	var clamped: int = clampi(style, Globals.MaxPowerTailStyle.OFF, Globals.MaxPowerTailStyle.RAINBOW)
+	if tail_style != clamped:
+		tail_style = clamped
+		queue_redraw()
+
+
+func get_tail_style() -> int:
+	return tail_style
 
 
 func clear() -> void:
 	_points.clear()
+	_particles.clear()
 	_current_length = 0.0
 	_current_alpha = 0.0
 	_has_prev = false
 	_prev_vel = Vector2.ZERO
 	_is_retracting = false
+	_particle_spawn_accum = 0.0
+	tail_style = Globals.MaxPowerTailStyle.OFF
+	queue_redraw()
+
+
+func _clear_ribbon() -> void:
+	_points.clear()
+	_current_length = 0.0
+	_current_alpha = 0.0
+	_is_retracting = false
+	_particle_spawn_accum = 0.0
+	tail_style = Globals.MaxPowerTailStyle.OFF
 	queue_redraw()
 
 
@@ -65,6 +103,7 @@ func start_from_shot(launch_pos: Vector2, launch_vel: Vector2) -> void:
 	_has_prev = true
 	_was_possessed = false
 	_is_retracting = false
+	_particle_spawn_accum = 0.0
 	_current_length = _compute_target_length(speed)
 	_current_alpha = _compute_target_alpha(speed)
 	queue_redraw()
@@ -72,7 +111,7 @@ func start_from_shot(launch_pos: Vector2, launch_vel: Vector2) -> void:
 
 func step_physics(delta: float, curr_pos: Vector2, vel: Vector2, is_possessed: bool, is_replay: bool, is_puck_visible: bool, is_resetting: bool) -> void:
 	if not is_puck_visible or is_resetting:
-		if not _points.is_empty() or _has_prev:
+		if not _points.is_empty() or _has_prev or not _particles.is_empty():
 			clear()
 		return
 
@@ -83,10 +122,16 @@ func step_physics(delta: float, curr_pos: Vector2, vel: Vector2, is_possessed: b
 		_has_prev = true
 		return
 
+	var particles_updated: bool = _step_particles(delta)
+	if not _points.is_empty() or not _particles.is_empty():
+		_anim_time += delta
+
 	if not _has_prev:
 		_prev_pos = curr_pos
 		_prev_vel = vel
 		_has_prev = true
+		if particles_updated:
+			queue_redraw()
 		return
 
 	var step_vec := curr_pos - _prev_pos
@@ -110,7 +155,9 @@ func step_physics(delta: float, curr_pos: Vector2, vel: Vector2, is_possessed: b
 		if _points.size() >= 2:
 			_retract_trail(delta, 2400.0, 8.0)
 		elif not _points.is_empty():
-			clear()
+			_clear_ribbon()
+		elif particles_updated:
+			queue_redraw()
 		return
 
 	_was_possessed = false
@@ -151,6 +198,8 @@ func step_physics(delta: float, curr_pos: Vector2, vel: Vector2, is_possessed: b
 				_advance_head(curr_pos)
 
 		_trim_to_length(_current_length)
+		if tail_style != Globals.MaxPowerTailStyle.OFF:
+			_spawn_style_particles(delta, curr_pos, eff_vel / speed, speed)
 		queue_redraw()
 	else:
 		if _points.size() >= 2 and _current_alpha > 0.005 and _current_length > 1.0:
@@ -158,17 +207,82 @@ func step_physics(delta: float, curr_pos: Vector2, vel: Vector2, is_possessed: b
 				_advance_head(curr_pos)
 			_retract_trail(delta, maxf(speed * 1.6, 1100.0), 5.5)
 		elif not _points.is_empty():
-			clear()
+			_clear_ribbon()
+		elif particles_updated:
+			queue_redraw()
 
 	_prev_pos = curr_pos
 	_prev_vel = eff_vel
+
+
+func _step_particles(delta: float) -> bool:
+	if _particles.is_empty():
+		return false
+	var write_idx: int = 0
+	for i in range(_particles.size()):
+		var p: Dictionary = _particles[i]
+		var age: float = float(p["age"]) + delta
+		var lifetime: float = float(p["lifetime"])
+		if age >= lifetime:
+			continue
+		var vel: Vector2 = p["vel"]
+		var drag: float = 0.90 if int(p["style"]) == Globals.MaxPowerTailStyle.FLAME else 0.93
+		vel *= pow(drag, delta * 60.0)
+		p["vel"] = vel
+		p["pos"] = (p["pos"] as Vector2) + vel * delta
+		p["age"] = age
+		_particles[write_idx] = p
+		write_idx += 1
+	_particles.resize(write_idx)
+	return true
+
+
+func _spawn_style_particles(delta: float, head_pos: Vector2, move_dir: Vector2, speed: float) -> void:
+	var spawn_rate: float = 54.0 if tail_style == Globals.MaxPowerTailStyle.FLAME else 40.0
+	_particle_spawn_accum += delta * spawn_rate
+	var norm := Vector2(-move_dir.y, move_dir.x)
+	var speed_scale: float = clampf(speed / maxf(full_speed, 1.0), 0.5, 1.5)
+	while _particle_spawn_accum >= 1.0:
+		_particle_spawn_accum -= 1.0
+		if _particles.size() >= MAX_TRAIL_PARTICLES:
+			_particles.remove_at(0)
+		if tail_style == Globals.MaxPowerTailStyle.FLAME:
+			var back_offset: float = randf_range(2.0, 26.0)
+			var side_offset: float = randf_range(-base_width * 0.65, base_width * 0.65)
+			var drift_side: float = (side_offset * 3.2) + randf_range(-42.0, 42.0)
+			var drift_back: float = randf_range(55.0, 145.0) * speed_scale
+			_particles.append({
+				"pos": head_pos - move_dir * back_offset + norm * side_offset,
+				"vel": -move_dir * drift_back + norm * drift_side + Vector2(0.0, randf_range(-28.0, -6.0)),
+				"age": 0.0,
+				"lifetime": randf_range(0.16, 0.36),
+				"size": randf_range(3.0, 6.2),
+				"style": Globals.MaxPowerTailStyle.FLAME,
+				"hue": randf(),
+				"phase": randf_range(0.0, TAU),
+			})
+		elif tail_style == Globals.MaxPowerTailStyle.RAINBOW:
+			var back_offset: float = randf_range(4.0, 34.0)
+			var side_offset: float = randf_range(-base_width * 0.85, base_width * 0.85)
+			var band_idx: int = clampi(int(((side_offset / maxf(base_width * 1.7, 1.0)) + 0.5) * float(RAINBOW_BANDS.size())), 0, RAINBOW_BANDS.size() - 1)
+			_particles.append({
+				"pos": head_pos - move_dir * back_offset + norm * side_offset,
+				"vel": -move_dir * randf_range(30.0, 95.0) * speed_scale + norm * randf_range(-34.0, 34.0),
+				"age": 0.0,
+				"lifetime": randf_range(0.22, 0.44),
+				"size": randf_range(3.5, 6.8),
+				"style": Globals.MaxPowerTailStyle.RAINBOW,
+				"band": band_idx,
+				"phase": randf_range(0.0, TAU),
+			})
 
 
 func _compute_target_length(speed: float) -> float:
 	var speed_range := maxf(full_speed - min_speed, 1.0)
 	var speed_t := maxf((speed - min_speed) / speed_range, 0.0)
 	var len_factor := pow(minf(speed_t, 1.0), 0.85) + maxf(speed_t - 1.0, 0.0) * 0.5
-	return max_length * minf(len_factor, 1.18)
+	var style_boost: float = 1.12 if tail_style != Globals.MaxPowerTailStyle.OFF else 1.0
+	return max_length * minf(len_factor, 1.18) * style_boost
 
 
 func _compute_target_alpha(speed: float) -> float:
@@ -269,7 +383,7 @@ func _retract_trail(delta: float, retract_speed: float, fade_rate: float) -> voi
 	_current_length = maxf(_current_length - retract_speed * delta, 0.0)
 	_current_alpha = maxf(_current_alpha - fade_rate * delta, 0.0)
 	if _current_length <= 1.0 or _current_alpha <= 0.005 or _points.size() < 2:
-		clear()
+		_clear_ribbon()
 		return
 	_trim_to_length(_current_length)
 	queue_redraw()
@@ -296,65 +410,107 @@ func _draw_tri(a: Vector2, b: Vector2, c: Vector2, ca: Color, cb: Color, cc: Col
 	_tri_cols[2] = cc
 	draw_polygon(_tri_pts, _tri_cols)
 
+
+func _draw_quad_pair(sl: Vector2, sr: Vector2, el: Vector2, er: Vector2, cs: Color, ce: Color) -> void:
+	var a1 := (sr - sl).cross(er - sl)
+	var a2 := (er - sl).cross(el - sl)
+	var b1 := (sr - sl).cross(el - sl)
+	var b2 := (er - sr).cross(el - sr)
+	if minf(b1, b2) > minf(a1, a2):
+		_draw_tri(sl, sr, el, cs, cs, ce)
+		_draw_tri(sr, er, el, cs, ce, ce)
+	else:
+		_draw_tri(sl, sr, er, cs, cs, ce)
+		_draw_tri(sl, er, el, cs, ce, ce)
+
+
+func _draw_radial_glow(center: Vector2, radius: float, center_col: Color, rim_col: Color, segments: int = 12) -> void:
+	if radius <= 0.5 or center_col.a <= 0.004:
+		return
+	for k in range(segments):
+		var a0: float = TAU * float(k) / float(segments)
+		var a1: float = TAU * float(k + 1) / float(segments)
+		var p0 := center + Vector2(cos(a0), sin(a0)) * radius
+		var p1 := center + Vector2(cos(a1), sin(a1)) * radius
+		_draw_tri(center, p0, p1, center_col, rim_col, rim_col)
+
+
+func _draw_sparkle_star(center: Vector2, radius: float, col: Color, angle: float = 0.0) -> void:
+	if radius <= 0.5 or col.a <= 0.005:
+		return
+	var inner_r: float = radius * 0.28
+	var tip_col := col
+	tip_col.a *= 0.85
+	var core_col := col.lightened(0.45)
+	core_col.a = col.a
+	for k in range(4):
+		var a_tip: float = angle + float(k) * (PI * 0.5)
+		var a_prev: float = a_tip - PI * 0.25
+		var a_next: float = a_tip + PI * 0.25
+		var p_tip := center + Vector2(cos(a_tip), sin(a_tip)) * radius
+		var p_prev := center + Vector2(cos(a_prev), sin(a_prev)) * inner_r
+		var p_next := center + Vector2(cos(a_next), sin(a_next)) * inner_r
+		_draw_tri(center, p_prev, p_tip, core_col, col, tip_col)
+		_draw_tri(center, p_tip, p_next, core_col, tip_col, col)
+
+
 func reset_color() -> void:
 	tail_color = base_tail_color
 	mid_color = base_mid_color
 	head_color = base_head_color
-	
+	tail_style = Globals.MaxPowerTailStyle.OFF
+
+
 func set_hue(h: float) -> void:
-	tail_color.h = h * 1.5
-	mid_color.h = h * 1.2
-	head_color.h = h
-	mid_color.v += 0.1
-	head_color.v += 0.1
+	tail_color = base_tail_color
+	mid_color = base_mid_color
+	head_color = base_head_color
+	tail_color.h = fposmod(h * 1.5, 1.0)
+	mid_color.h = fposmod(h * 1.2, 1.0)
+	head_color.h = fposmod(h, 1.0)
+	mid_color.v = minf(mid_color.v + 0.1, 1.0)
+	head_color.v = minf(head_color.v + 0.1, 1.0)
 
-func _draw() -> void:
-	if _points.size() < 2 or _current_alpha <= 0.005:
-		return
 
-	# Clean out any near-duplicate consecutive vertices
-	var clean_pts: Array[Vector2] = [_points[0]]
-	for i in range(1, _points.size() - 1):
-		if _points[i].distance_to(clean_pts[clean_pts.size() - 1]) > MIN_POINT_SPACING:
-			clean_pts.append(_points[i])
-	var tail_pt := _points[_points.size() - 1]
-	if tail_pt.distance_to(clean_pts[clean_pts.size() - 1]) > MIN_POINT_SPACING:
-		clean_pts.append(tail_pt)
-	elif clean_pts.size() >= 2:
-		clean_pts[clean_pts.size() - 1] = tail_pt
-
-	if clean_pts.size() < 2:
-		return
-
-	# Compute total arc length and inject a gradient midpoint vertex so long straight segments still show mid_color
-	var raw_total: float = 0.0
-	for i in range(clean_pts.size() - 1):
-		raw_total += clean_pts[i].distance_to(clean_pts[i + 1])
-	if raw_total < 1.0:
-		return
-
-	var mid_dist := raw_total * mid_stop
+func _subdivide_polyline(clean_pts: Array[Vector2], raw_total: float, target_step: float, max_verts: int = 36, max_dist_frac: float = 1.0) -> Dictionary:
+	var max_dist: float = raw_total * clampf(max_dist_frac, 0.05, 1.0)
+	var step_size: float = maxf(target_step, max_dist / float(maxi(max_verts - 1, 2)))
 	var pts: Array[Vector2] = [clean_pts[0]]
 	var dists: Array[float] = [0.0]
+	var is_corner: Array[bool] = [true]
 	var acc: float = 0.0
-	var mid_inserted: bool = false
+
 	for i in range(clean_pts.size() - 1):
 		var p0 := clean_pts[i]
 		var p1 := clean_pts[i + 1]
 		var seg_len := p0.distance_to(p1)
-		if not mid_inserted and acc + seg_len > mid_dist + 2.0 and acc < mid_dist - 2.0:
-			var frac := (mid_dist - acc) / maxf(seg_len, 0.0001)
-			pts.append(p0.lerp(p1, frac))
-			dists.append(mid_dist)
-			mid_inserted = true
-		acc += seg_len
-		pts.append(p1)
-		dists.append(acc)
+		if seg_len <= 0.001:
+			continue
+		var clipped_end: bool = false
+		var eff_len: float = seg_len
+		var eff_p1: Vector2 = p1
+		if acc + seg_len >= max_dist:
+			eff_len = maxf(max_dist - acc, 0.0)
+			if eff_len <= 0.001:
+				break
+			eff_p1 = p0.lerp(p1, eff_len / seg_len)
+			clipped_end = true
 
+		var sub_count: int = maxi(1, int(ceil(eff_len / step_size)))
+		for s in range(1, sub_count + 1):
+			var frac: float = float(s) / float(sub_count)
+			pts.append(p0.lerp(eff_p1, frac))
+			dists.append(acc + eff_len * frac)
+			is_corner.append(s == sub_count)
+		acc += eff_len
+		if clipped_end:
+			break
+
+	return {"pts": pts, "dists": dists, "is_corner": is_corner}
+
+
+func _build_ribbon_geometry(pts: Array[Vector2], hws_l: Array[float], hws_r: Array[float]) -> Dictionary:
 	var n := pts.size()
-	var total := dists[n - 1]
-	var base_hw := base_width * 0.5
-
 	var dirs: Array[Vector2] = []
 	var norms: Array[Vector2] = []
 	var lens: Array[float] = []
@@ -370,15 +526,6 @@ func _draw() -> void:
 		norms[i] = Vector2(-d.y, d.x)
 		lens[i] = l
 
-	var hws: Array[float] = []
-	var cols: Array[Color] = []
-	hws.resize(n)
-	cols.resize(n)
-	for i in range(n):
-		var t := dists[i] / total
-		hws[i] = base_hw * (1.0 - t)
-		cols[i] = _sample_color(t)
-
 	var seg_s_l: Array[Vector2] = []
 	var seg_s_r: Array[Vector2] = []
 	var seg_e_l: Array[Vector2] = []
@@ -388,34 +535,36 @@ func _draw() -> void:
 	seg_e_l.resize(n - 1)
 	seg_e_r.resize(n - 1)
 
+	var corner_tris: Array[Dictionary] = []
+	var hairpin_arcs: Array[Dictionary] = []
+
 	# Head base (wide end behind the puck)
-	seg_s_l[0] = pts[0] + norms[0] * hws[0]
-	seg_s_r[0] = pts[0] - norms[0] * hws[0]
+	seg_s_l[0] = pts[0] + norms[0] * hws_l[0]
+	seg_s_r[0] = pts[0] - norms[0] * hws_r[0]
 
 	# Tail tip (sharp triangular point)
 	seg_e_l[n - 2] = pts[n - 1]
 	seg_e_r[n - 2] = pts[n - 1]
 
-	# Interior corners (ricochet bends)
 	for i in range(1, n - 1):
 		var d_in := dirs[i - 1]
 		var d_out := dirs[i]
 		var n_in := norms[i - 1]
 		var n_out := norms[i]
-		var hw := hws[i]
-		var col := cols[i]
+		var hw_l := hws_l[i]
+		var hw_r := hws_r[i]
 		var dot_val := d_in.dot(d_out)
 		var cross_val := d_in.cross(d_out)
 
 		if dot_val > 0.9995:
-			var l_pt := pts[i] + n_out * hw
-			var r_pt := pts[i] - n_out * hw
+			var l_pt := pts[i] + n_out * hw_l
+			var r_pt := pts[i] - n_out * hw_r
 			seg_e_l[i - 1] = l_pt
 			seg_e_r[i - 1] = r_pt
 			seg_s_l[i] = l_pt
 			seg_s_r[i] = r_pt
 		elif dot_val < -0.75:
-			# Sharp / hairpin bounce: square off segments cleanly and add an outer corner arc
+			var hw := (hw_l + hw_r) * 0.5
 			seg_e_l[i - 1] = pts[i] + n_in * hw
 			seg_e_r[i - 1] = pts[i] - n_in * hw
 			seg_s_l[i] = pts[i] + n_out * hw
@@ -431,14 +580,16 @@ func _draw() -> void:
 			var mid_angle := a0 + da * 0.5
 			if Vector2(cos(mid_angle), sin(mid_angle)).dot(d_in) < 0.0:
 				da = (da - TAU) if da > 0.0 else (da + TAU)
-			var steps := 5
-			for k in range(steps):
-				var t0 := a0 + da * (float(k) / float(steps))
-				var t1 := a0 + da * (float(k + 1) / float(steps))
-				var p_a := pts[i] + Vector2(cos(t0), sin(t0)) * hw
-				var p_b := pts[i] + Vector2(cos(t1), sin(t1)) * hw
-				_draw_tri(pts[i], p_a, p_b, col, col, col)
+			hairpin_arcs.append({
+				"idx": i,
+				"center": pts[i],
+				"a0": a0,
+				"da": da,
+				"hw": hw,
+				"outer_is_right": cross_val >= 0.0,
+			})
 		else:
+			var hw := (hw_l + hw_r) * 0.5
 			var bis := (n_in + n_out).normalized()
 			var cos_half := maxf(bis.dot(n_in), 0.2)
 			var miter_len := hw / cos_half
@@ -461,7 +612,7 @@ func _draw() -> void:
 					var o2 := pts[i] - n_out * hw
 					seg_e_r[i - 1] = o1
 					seg_s_r[i] = o2
-					_draw_tri(inner_pt, o1, o2, col, col, col)
+					corner_tris.append({"idx": i, "a": inner_pt, "b": o1, "c": o2, "outer_is_right": true})
 			else:
 				var inner_pt := pts[i] - bis * inner_len
 				seg_e_r[i - 1] = inner_pt
@@ -475,28 +626,463 @@ func _draw() -> void:
 					var o2 := pts[i] + n_out * hw
 					seg_e_l[i - 1] = o1
 					seg_s_l[i] = o2
-					_draw_tri(inner_pt, o1, o2, col, col, col)
+					corner_tris.append({"idx": i, "a": inner_pt, "b": o1, "c": o2, "outer_is_right": false})
 
-	# Draw segments from head to tail
+	return {
+		"dirs": dirs,
+		"norms": norms,
+		"seg_s_l": seg_s_l,
+		"seg_s_r": seg_s_r,
+		"seg_e_l": seg_e_l,
+		"seg_e_r": seg_e_r,
+		"corner_tris": corner_tris,
+		"hairpin_arcs": hairpin_arcs,
+	}
+
+
+func _sample_flame_color(t: float, c0: Color, c1: Color, c2: Color, c3: Color) -> Color:
+	var c: Color
+	if t < 0.35:
+		c = c0.lerp(c1, t / 0.35)
+	elif t < 0.72:
+		c = c1.lerp(c2, (t - 0.35) / 0.37)
+	else:
+		c = c2.lerp(c3, (t - 0.72) / 0.28)
+	c.a *= _current_alpha
+	return c
+
+
+func _draw_flame_layer(
+	clean_pts: Array[Vector2],
+	raw_total: float,
+	width_mult: float,
+	length_frac: float,
+	taper_exp: float,
+	wave_amp: float,
+	wave_freq: float,
+	wave_speed: float,
+	sway_amp: float,
+	phase_offset: float,
+	c0: Color,
+	c1: Color,
+	c2: Color,
+	c3: Color
+) -> void:
+	var sub := _subdivide_polyline(clean_pts, raw_total, 20.0, 32, length_frac)
+	var pts: Array[Vector2] = sub["pts"]
+	var dists: Array[float] = sub["dists"]
+	var is_corner: Array[bool] = sub["is_corner"]
+	var n := pts.size()
+	if n < 2:
+		return
+	var total: float = dists[n - 1]
+	if total < 1.0:
+		return
+
+	# Subtle lateral flame sway on non-corner interior points so the fire licks dynamically
+	if sway_amp > 0.001:
+		var swayed_pts: Array[Vector2] = pts.duplicate()
+		for i in range(1, n - 1):
+			if is_corner[i]:
+				continue
+			var seg_dir: Vector2 = (pts[i + 1] - pts[i - 1]).normalized()
+			var seg_norm := Vector2(-seg_dir.y, seg_dir.x)
+			var t: float = dists[i] / total
+			var env: float = sin(t * PI) * (0.35 + 0.65 * t)
+			var sway: float = sin(dists[i] * 0.036 - _anim_time * (wave_speed * 0.72) + phase_offset) * sway_amp * env
+			swayed_pts[i] = pts[i] + seg_norm * sway
+		pts = swayed_pts
+
+	var base_hw: float = base_width * 0.5 * width_mult
+	var hws_l: Array[float] = []
+	var hws_r: Array[float] = []
+	var cols: Array[Color] = []
+	hws_l.resize(n)
+	hws_r.resize(n)
+	cols.resize(n)
+
+	for i in range(n):
+		var t: float = dists[i] / total
+		var d: float = dists[i]
+		var base_taper: float = pow(maxf(1.0 - t, 0.0), taper_exp)
+		var env: float = sin(clampf(t, 0.0, 1.0) * PI)
+		var w1_l: float = sin(d * wave_freq - _anim_time * wave_speed + phase_offset)
+		var w2_l: float = sin(d * wave_freq * 2.05 - _anim_time * (wave_speed * 1.47) + phase_offset + 1.4)
+		var w1_r: float = sin(d * (wave_freq * 1.07) - _anim_time * (wave_speed * 0.93) + phase_offset + 2.5)
+		var w2_r: float = sin(d * (wave_freq * 1.92) - _anim_time * (wave_speed * 1.38) + phase_offset + 4.1)
+
+		var mod_l: float = 1.0 + wave_amp * env * (0.62 * w1_l + 0.38 * w2_l)
+		var mod_r: float = 1.0 + wave_amp * env * (0.62 * w1_r + 0.38 * w2_r)
+		if i == 0:
+			var head_pulse: float = 1.0 + 0.09 * sin(_anim_time * 30.0 + phase_offset)
+			hws_l[i] = base_hw * head_pulse
+			hws_r[i] = base_hw * head_pulse
+		else:
+			hws_l[i] = maxf(base_hw * base_taper * mod_l, 0.0)
+			hws_r[i] = maxf(base_hw * base_taper * mod_r, 0.0)
+		cols[i] = _sample_flame_color(t, c0, c1, c2, c3)
+
+	var geom := _build_ribbon_geometry(pts, hws_l, hws_r)
+	var seg_s_l: Array[Vector2] = geom["seg_s_l"]
+	var seg_s_r: Array[Vector2] = geom["seg_s_r"]
+	var seg_e_l: Array[Vector2] = geom["seg_e_l"]
+	var seg_e_r: Array[Vector2] = geom["seg_e_r"]
+
+	for arc in geom["hairpin_arcs"]:
+		var col: Color = cols[int(arc["idx"])]
+		var center: Vector2 = arc["center"]
+		var a0: float = float(arc["a0"])
+		var da: float = float(arc["da"])
+		var hw: float = float(arc["hw"])
+		var steps := 5
+		for k in range(steps):
+			var t0 := a0 + da * (float(k) / float(steps))
+			var t1 := a0 + da * (float(k + 1) / float(steps))
+			var p_a := center + Vector2(cos(t0), sin(t0)) * hw
+			var p_b := center + Vector2(cos(t1), sin(t1)) * hw
+			_draw_tri(center, p_a, p_b, col, col, col)
+
+	for ct in geom["corner_tris"]:
+		var col: Color = cols[int(ct["idx"])]
+		_draw_tri(ct["a"], ct["b"], ct["c"], col, col, col)
+
+	for i in range(n - 1):
+		var cs := cols[i]
+		var ce := cols[i + 1]
+		if i == n - 2:
+			_draw_tri(seg_s_l[i], seg_s_r[i], seg_e_l[i], cs, cs, ce)
+		else:
+			_draw_quad_pair(seg_s_l[i], seg_s_r[i], seg_e_l[i], seg_e_r[i], cs, ce)
+
+
+func _draw_flame_trail(clean_pts: Array[Vector2], raw_total: float) -> void:
+	# Soft outer heat aura around the puck head
+	var head_dir := (clean_pts[1] - clean_pts[0]).normalized()
+	var head_center := clean_pts[0] + head_dir * 2.5
+	var pulse: float = 1.0 + 0.12 * sin(_anim_time * 34.0)
+	_draw_radial_glow(
+		head_center,
+		base_width * 1.15 * pulse,
+		Color(1.0, 0.36, 0.02, 0.42 * _current_alpha),
+		Color(0.95, 0.12, 0.0, 0.0),
+		12
+	)
+
+	# Layer 0: Wide soft outer heat halo
+	_draw_flame_layer(
+		clean_pts, raw_total,
+		1.95, 1.0, 0.80, 0.24, 0.042, 22.0, 2.2, 0.0,
+		Color(1.0, 0.28, 0.02, 0.34),
+		Color(0.92, 0.10, 0.01, 0.22),
+		Color(0.68, 0.03, 0.0, 0.10),
+		Color(0.40, 0.01, 0.0, 0.0)
+	)
+
+	# Layer 1: Main roaring red-orange flame body
+	_draw_flame_layer(
+		clean_pts, raw_total,
+		1.50, 1.0, 0.72, 0.38, 0.056, 28.0, 3.6, 0.7,
+		Color(1.0, 0.36, 0.02, 0.94),
+		Color(0.95, 0.15, 0.01, 0.84),
+		Color(0.72, 0.04, 0.01, 0.44),
+		Color(0.38, 0.01, 0.0, 0.0)
+	)
+
+	# Layer 2: Mid blazing orange-gold flame tongue
+	_draw_flame_layer(
+		clean_pts, raw_total,
+		1.00, 0.80, 0.76, 0.34, 0.068, 34.0, 2.6, 2.1,
+		Color(1.0, 0.76, 0.08, 0.96),
+		Color(1.0, 0.46, 0.02, 0.84),
+		Color(0.96, 0.16, 0.01, 0.45),
+		Color(0.85, 0.06, 0.0, 0.0)
+	)
+
+	# Layer 3: White-hot golden inner core
+	_draw_flame_layer(
+		clean_pts, raw_total,
+		0.52, 0.50, 0.82, 0.24, 0.085, 40.0, 1.4, 3.8,
+		Color(1.0, 0.99, 0.78, 0.98),
+		Color(1.0, 0.90, 0.28, 0.86),
+		Color(1.0, 0.62, 0.06, 0.44),
+		Color(1.0, 0.36, 0.02, 0.0)
+	)
+
+	# Blazing head flame core hugging the puck
+	_draw_radial_glow(
+		clean_pts[0] + head_dir * 1.5,
+		base_width * 0.56 * pulse,
+		Color(1.0, 0.97, 0.68, 0.90 * _current_alpha),
+		Color(1.0, 0.42, 0.02, 0.0),
+		10
+	)
+
+
+func _sample_rainbow_band_color(band_idx: int, dist: float, t: float) -> Color:
+	var base_c: Color = RAINBOW_BANDS[band_idx]
+	var shimmer: float = 0.10 * sin(dist * 0.045 - _anim_time * 18.0 + float(band_idx) * 0.65)
+	var c := base_c.lightened(maxf(shimmer, 0.0)) if shimmer >= 0.0 else base_c.darkened(-shimmer * 0.45)
+	c.a = _current_alpha * 0.94 * pow(maxf(1.0 - t, 0.0), 0.58)
+	return c
+
+
+func _draw_rainbow_trail(clean_pts: Array[Vector2], raw_total: float) -> void:
+	var sub := _subdivide_polyline(clean_pts, raw_total, 26.0, 34, 1.0)
+	var pts: Array[Vector2] = sub["pts"]
+	var dists: Array[float] = sub["dists"]
+	var is_corner: Array[bool] = sub["is_corner"]
+	var n := pts.size()
+	if n < 2:
+		return
+	var total: float = dists[n - 1]
+	if total < 1.0:
+		return
+
+	# Subtle flowing wave along non-corner interior points
+	var waved_pts: Array[Vector2] = pts.duplicate()
+	for i in range(1, n - 1):
+		if is_corner[i]:
+			continue
+		var seg_dir: Vector2 = (pts[i + 1] - pts[i - 1]).normalized()
+		var seg_norm := Vector2(-seg_dir.y, seg_dir.x)
+		var t: float = dists[i] / total
+		var wave: float = sin(dists[i] * 0.030 - _anim_time * 16.0) * 2.2 * sin(t * PI)
+		waved_pts[i] = pts[i] + seg_norm * wave
+	pts = waved_pts
+
+	var base_hw: float = base_width * 0.5 * 1.45
+	var hws: Array[float] = []
+	hws.resize(n)
+	for i in range(n):
+		var t: float = dists[i] / total
+		hws[i] = base_hw * pow(maxf(1.0 - t, 0.0), 0.78)
+
+	var geom := _build_ribbon_geometry(pts, hws, hws)
+	var seg_s_l: Array[Vector2] = geom["seg_s_l"]
+	var seg_s_r: Array[Vector2] = geom["seg_s_r"]
+	var seg_e_l: Array[Vector2] = geom["seg_e_l"]
+	var seg_e_r: Array[Vector2] = geom["seg_e_r"]
+
+	var band_count: int = RAINBOW_BANDS.size()
+
+	# Prismatic head glow hugging the puck
+	var head_dir := (pts[1] - pts[0]).normalized()
+	var head_hue: float = fposmod(_anim_time * 1.6, 1.0)
+	var head_glow_col := Color.from_hsv(head_hue, 0.75, 1.0, 0.45 * _current_alpha)
+	_draw_radial_glow(pts[0] + head_dir * 2.0, base_width * 1.05, head_glow_col, Color(head_glow_col.r, head_glow_col.g, head_glow_col.b, 0.0), 12)
+
+	# Draw hairpin bounce arcs with rainbow bands
+	for arc in geom["hairpin_arcs"]:
+		var idx: int = int(arc["idx"])
+		var t: float = dists[idx] / total
+		var center: Vector2 = arc["center"]
+		var a0: float = float(arc["a0"])
+		var da: float = float(arc["da"])
+		var hw: float = float(arc["hw"])
+		var outer_is_right: bool = bool(arc["outer_is_right"])
+		var steps := 5
+		for k in range(steps):
+			var ang0 := a0 + da * (float(k) / float(steps))
+			var ang1 := a0 + da * (float(k + 1) / float(steps))
+			var dir0 := Vector2(cos(ang0), sin(ang0))
+			var dir1 := Vector2(cos(ang1), sin(ang1))
+			# Half the bands sit on the outer side of the ribbon centerline
+			var half_bands: int = band_count >> 1
+			for hb in range(half_bands):
+				var r0: float = hw * (float(hb) / float(half_bands))
+				var r1: float = hw * (float(hb + 1) / float(half_bands))
+				var b_idx: int = (half_bands + hb) if outer_is_right else (half_bands - 1 - hb)
+				var b_col: Color = _sample_rainbow_band_color(b_idx, dists[idx], t)
+				if hb == 0:
+					_draw_tri(center, center + dir0 * r1, center + dir1 * r1, b_col, b_col, b_col)
+				else:
+					_draw_quad_pair(
+						center + dir0 * r0, center + dir0 * r1,
+						center + dir1 * r0, center + dir1 * r1,
+						b_col, b_col
+					)
+
+	# Draw sharp miter bevel corners with rainbow stripes
+	for ct in geom["corner_tris"]:
+		var idx: int = int(ct["idx"])
+		var t: float = dists[idx] / total
+		var a: Vector2 = ct["a"]
+		var b_pt: Vector2 = ct["b"]
+		var c_pt: Vector2 = ct["c"]
+		var outer_is_right: bool = bool(ct["outer_is_right"])
+		for b in range(band_count):
+			var u0: float = float(b) / float(band_count)
+			var u1: float = float(b + 1) / float(band_count)
+			var b_idx: int = b if outer_is_right else (band_count - 1 - b)
+			var b_col: Color = _sample_rainbow_band_color(b_idx, dists[idx], t)
+			if b == 0:
+				_draw_tri(a, a.lerp(b_pt, u1), a.lerp(c_pt, u1), b_col, b_col, b_col)
+			else:
+				_draw_quad_pair(
+					a.lerp(b_pt, u0), a.lerp(b_pt, u1),
+					a.lerp(c_pt, u0), a.lerp(c_pt, u1),
+					b_col, b_col
+				)
+
+	# Draw 6 parallel rainbow bands from head to tail
 	for i in range(n - 1):
 		var sl := seg_s_l[i]
 		var sr := seg_s_r[i]
 		var el := seg_e_l[i]
 		var er := seg_e_r[i]
+		var t0: float = dists[i] / total
+		var t1: float = dists[i + 1] / total
+		var is_last: bool = (i == n - 2)
+
+		for b in range(band_count):
+			var u0: float = float(b) / float(band_count)
+			var u1: float = float(b + 1) / float(band_count)
+			var b_sl := sl.lerp(sr, u0)
+			var b_sr := sl.lerp(sr, u1)
+			var cs := _sample_rainbow_band_color(b, dists[i], t0)
+			var ce := _sample_rainbow_band_color(b, dists[i + 1], t1)
+			if is_last:
+				_draw_tri(b_sl, b_sr, el, cs, cs, ce)
+			else:
+				var b_el := el.lerp(er, u0)
+				var b_er := el.lerp(er, u1)
+				_draw_quad_pair(b_sl, b_sr, b_el, b_er, cs, ce)
+
+
+func _draw_particles() -> void:
+	if _particles.is_empty():
+		return
+	for p in _particles:
+		var age: float = float(p["age"])
+		var lifetime: float = maxf(float(p["lifetime"]), 0.001)
+		var life_t: float = clampf(age / lifetime, 0.0, 1.0)
+		var inv_t: float = 1.0 - life_t
+		var pos: Vector2 = p["pos"]
+		var size: float = float(p["size"]) * (0.45 + 0.55 * inv_t)
+		var p_style: int = int(p["style"])
+
+		if p_style == Globals.MaxPowerTailStyle.FLAME:
+			var col: Color
+			if life_t < 0.28:
+				col = Color(1.0, 0.96, 0.55, 0.95).lerp(Color(1.0, 0.55, 0.04, 0.90), life_t / 0.28)
+			elif life_t < 0.68:
+				col = Color(1.0, 0.55, 0.04, 0.90).lerp(Color(0.92, 0.14, 0.01, 0.65), (life_t - 0.28) / 0.40)
+			else:
+				col = Color(0.92, 0.14, 0.01, 0.65).lerp(Color(0.45, 0.02, 0.0, 0.0), (life_t - 0.68) / 0.32)
+			var vel: Vector2 = p["vel"]
+			var dir: Vector2 = vel.normalized() if vel.length_squared() > 1.0 else Vector2.RIGHT
+			var perp := Vector2(-dir.y, dir.x)
+			var tip_f := pos + dir * (size * 1.45)
+			var tip_b := pos - dir * (size * 1.15)
+			var side_l := pos + perp * (size * 0.65)
+			var side_r := pos - perp * (size * 0.65)
+			var hot := col.lightened(0.25)
+			_draw_tri(tip_f, side_l, side_r, hot, col, col)
+			_draw_tri(tip_b, side_r, side_l, Color(col.r, col.g * 0.5, 0.0, col.a * 0.55), col, col)
+		elif p_style == Globals.MaxPowerTailStyle.RAINBOW:
+			var band_idx: int = clampi(int(p.get("band", 0)), 0, RAINBOW_BANDS.size() - 1)
+			var phase: float = float(p.get("phase", 0.0))
+			var twinkle: float = 0.68 + 0.32 * sin(_anim_time * 24.0 + phase)
+			var col: Color = RAINBOW_BANDS[band_idx].lightened(0.22)
+			col.a = inv_t * inv_t * 0.95 * twinkle
+			_draw_sparkle_star(pos, size * twinkle, col, phase * 0.25 + _anim_time * 2.5)
+
+
+func _draw_standard_trail(clean_pts: Array[Vector2], raw_total: float) -> void:
+	# Inject a gradient midpoint vertex so long straight segments still show mid_color
+	var mid_dist := raw_total * mid_stop
+	var pts: Array[Vector2] = [clean_pts[0]]
+	var dists: Array[float] = [0.0]
+	var acc: float = 0.0
+	var mid_inserted: bool = false
+	for i in range(clean_pts.size() - 1):
+		var p0 := clean_pts[i]
+		var p1 := clean_pts[i + 1]
+		var seg_len := p0.distance_to(p1)
+		if not mid_inserted and acc + seg_len > mid_dist + 2.0 and acc < mid_dist - 2.0:
+			var frac := (mid_dist - acc) / maxf(seg_len, 0.0001)
+			pts.append(p0.lerp(p1, frac))
+			dists.append(mid_dist)
+			mid_inserted = true
+		acc += seg_len
+		pts.append(p1)
+		dists.append(acc)
+
+	var n := pts.size()
+	var total := dists[n - 1]
+	var base_hw := base_width * 0.5
+
+	var hws: Array[float] = []
+	var cols: Array[Color] = []
+	hws.resize(n)
+	cols.resize(n)
+	for i in range(n):
+		var t := dists[i] / total
+		hws[i] = base_hw * (1.0 - t)
+		cols[i] = _sample_color(t)
+
+	var geom := _build_ribbon_geometry(pts, hws, hws)
+	var seg_s_l: Array[Vector2] = geom["seg_s_l"]
+	var seg_s_r: Array[Vector2] = geom["seg_s_r"]
+	var seg_e_l: Array[Vector2] = geom["seg_e_l"]
+	var seg_e_r: Array[Vector2] = geom["seg_e_r"]
+
+	for arc in geom["hairpin_arcs"]:
+		var col: Color = cols[int(arc["idx"])]
+		var center: Vector2 = arc["center"]
+		var a0: float = float(arc["a0"])
+		var da: float = float(arc["da"])
+		var hw: float = float(arc["hw"])
+		var steps := 5
+		for k in range(steps):
+			var t0 := a0 + da * (float(k) / float(steps))
+			var t1 := a0 + da * (float(k + 1) / float(steps))
+			var p_a := center + Vector2(cos(t0), sin(t0)) * hw
+			var p_b := center + Vector2(cos(t1), sin(t1)) * hw
+			_draw_tri(center, p_a, p_b, col, col, col)
+
+	for ct in geom["corner_tris"]:
+		var col: Color = cols[int(ct["idx"])]
+		_draw_tri(ct["a"], ct["b"], ct["c"], col, col, col)
+
+	# Draw segments from head to tail
+	for i in range(n - 1):
 		var cs := cols[i]
 		var ce := cols[i + 1]
-
 		if i == n - 2:
-			_draw_tri(sl, sr, el, cs, cs, ce)
+			_draw_tri(seg_s_l[i], seg_s_r[i], seg_e_l[i], cs, cs, ce)
 		else:
-			# Pick the diagonal that avoids inverted triangles on tight post-bounce segments
-			var a1 := (sr - sl).cross(er - sl)
-			var a2 := (er - sl).cross(el - sl)
-			var b1 := (sr - sl).cross(el - sl)
-			var b2 := (er - sr).cross(el - sr)
-			if minf(b1, b2) > minf(a1, a2):
-				_draw_tri(sl, sr, el, cs, cs, ce)
-				_draw_tri(sr, er, el, cs, ce, ce)
-			else:
-				_draw_tri(sl, sr, er, cs, cs, ce)
-				_draw_tri(sl, er, el, cs, ce, ce)
+			_draw_quad_pair(seg_s_l[i], seg_s_r[i], seg_e_l[i], seg_e_r[i], cs, ce)
+
+
+func _draw() -> void:
+	var has_ribbon: bool = _points.size() >= 2 and _current_alpha > 0.005
+	if not has_ribbon and _particles.is_empty():
+		return
+
+	if has_ribbon:
+		# Clean out any near-duplicate consecutive vertices
+		var clean_pts: Array[Vector2] = [_points[0]]
+		for i in range(1, _points.size() - 1):
+			if _points[i].distance_to(clean_pts[clean_pts.size() - 1]) > MIN_POINT_SPACING:
+				clean_pts.append(_points[i])
+		var tail_pt := _points[_points.size() - 1]
+		if tail_pt.distance_to(clean_pts[clean_pts.size() - 1]) > MIN_POINT_SPACING:
+			clean_pts.append(tail_pt)
+		elif clean_pts.size() >= 2:
+			clean_pts[clean_pts.size() - 1] = tail_pt
+
+		if clean_pts.size() >= 2:
+			var raw_total: float = 0.0
+			for i in range(clean_pts.size() - 1):
+				raw_total += clean_pts[i].distance_to(clean_pts[i + 1])
+			if raw_total >= 1.0:
+				match tail_style:
+					Globals.MaxPowerTailStyle.FLAME:
+						_draw_flame_trail(clean_pts, raw_total)
+					Globals.MaxPowerTailStyle.RAINBOW:
+						_draw_rainbow_trail(clean_pts, raw_total)
+					_:
+						_draw_standard_trail(clean_pts, raw_total)
+
+	_draw_particles()

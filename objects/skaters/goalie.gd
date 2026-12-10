@@ -233,7 +233,7 @@ func shoot(dir: Vector2, power: float, inaccuracy_modifier: float = 1) -> void:
 		var snap = statbook.snap_power + ((1 - statbook.snap_power) * power)
 		var vec = dir.normalized() * 200 * snap * statbook.shot_power
 		var vec2 = vec.rotated(inaccuracy_modifier * statbook.shot_variance * (1 - (2*randf())))
-		puck.shoot(name, vec2)
+		puck.shoot(name, vec2, power >= 0.98)
 
 		var camera = get_viewport().get_camera_2d()
 		if camera:

@@ -14,6 +14,7 @@ var assist_possessor_info: Dictionary = {}
 var possessor_team: bool = false
 var shot_on_goal_counted: bool = false
 var replay_possessed: bool = false
+var replay_tail_style: int = Globals.MaxPowerTailStyle.OFF
 
 var _net_entry_states: Dictionary = {}
 var _last_net_check_pos: Vector2 = Vector2.ZERO
@@ -33,6 +34,7 @@ var shot_team: bool = false
 var shot_shooter_name: String = ""
 var pending_shot_speed: float = 0.0
 var pending_shot_frames: int = 0
+var _pending_shot_tail_style: int = Globals.MaxPowerTailStyle.OFF
 var excepted_skaters: Dictionary = {}
 var overlapping_fast_skaters: Dictionary[int, bool] = {}
 var pass_through_cooldowns: Dictionary[int, float] = {}
@@ -123,6 +125,7 @@ func _reset_shot_tracking() -> void:
 	shot_shooter_name = ""
 	pending_shot_speed = 0.0
 	pending_shot_frames = 0
+	_pending_shot_tail_style = Globals.MaxPowerTailStyle.OFF
 	_clear_skater_collision_exceptions()
 	overlapping_fast_skaters.clear()
 	pass_through_cooldowns.clear()
@@ -331,6 +334,8 @@ func _physics_process(delta: float) -> void:
 	var capture_controlled: bool = Globals.manager != null and Globals.manager.has_method("is_replay_capture_controlled") and Globals.manager.is_replay_capture_controlled()
 	if _trail != null and not capture_controlled:
 		var is_possessed: bool = (posessor != null) or (is_replay and replay_possessed)
+		if is_replay:
+			_trail.set_tail_style(replay_tail_style)
 		_trail.step_physics(delta, get_visual_position(), linear_velocity, is_possessed, is_replay, is_visible_in_tree(), needs_reset)
 
 
@@ -339,8 +344,21 @@ func clear_trail() -> void:
 		_trail.clear()
 
 
+func get_trail_style() -> int:
+	if _trail != null:
+		return _trail.get_tail_style()
+	return Globals.MaxPowerTailStyle.OFF
+
+
+func set_replay_tail_style(style: int) -> void:
+	replay_tail_style = clampi(style, Globals.MaxPowerTailStyle.OFF, Globals.MaxPowerTailStyle.RAINBOW)
+	if _trail != null:
+		_trail.set_tail_style(replay_tail_style)
+
+
 func step_replay_trail(delta: float) -> void:
 	if _trail != null:
+		_trail.set_tail_style(replay_tail_style)
 		_trail.step_physics(delta, get_visual_position(), linear_velocity, replay_possessed, true, is_visible_in_tree(), false)
 			
 func _build_possessor_info(skater: Skater) -> Dictionary:
@@ -451,15 +469,17 @@ func do_shoot(vector):
 		_has_prev_collision_pos = true
 		_prev_speed = maxf(linear_velocity.length(), pending_shot_speed)
 		_update_skater_collision_exceptions(_prev_speed)
-	if has_node("Trail"):
-		$Trail.start_from_shot(get_visual_position(), vector / maxf(mass, 0.001))
+	if _trail != null:
+		_trail.set_tail_style(_pending_shot_tail_style)
+		_trail.start_from_shot(get_visual_position(), vector / maxf(mass, 0.001))
 
 func passPuck(shooter, vector):
-	self.shoot(shooter, vector)
-	if has_node("Trail"):
-		$Trail.reset_color()
+	self.shoot(shooter, vector, false)
+	_pending_shot_tail_style = Globals.MaxPowerTailStyle.OFF
+	if _trail != null:
+		_trail.reset_color()
 
-func shoot(shooter, vector) -> bool:
+func shoot(shooter, vector, is_max_power: bool = false) -> bool:
 	if not posessor or shooter != posessor.name:
 		return false
 	
@@ -497,11 +517,18 @@ func shoot(shooter, vector) -> bool:
 	else:
 		_reset_shot_tracking()
 
-	if has_node("Trail"):
-		if vector.length() > 100:
-			$Trail.set_hue(0.1388 / (vector.length() / 100))
-		else:
-			$Trail.reset_color()
+	var desired_tail_style: int = Globals.MaxPowerTailStyle.OFF
+	if is_max_power and vector.length() > 100.0 and Globals.max_power_tail_style != Globals.MaxPowerTailStyle.OFF:
+		desired_tail_style = Globals.max_power_tail_style
+	_pending_shot_tail_style = desired_tail_style
+
+	if _trail != null:
+		_trail.set_tail_style(desired_tail_style)
+		if desired_tail_style == Globals.MaxPowerTailStyle.OFF:
+			if vector.length() > 100:
+				_trail.set_hue(0.1388 / (vector.length() / 100))
+			else:
+				_trail.reset_color()
 	
 	#block_all = Globals.ticks + 1
 	#get_tree().create_timer(1.0/60.0).timeout.connect(_enable_collision)

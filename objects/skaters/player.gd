@@ -262,6 +262,11 @@ func handle(_delta: float, cur_skater) -> void:
 			$Angle.default_color = Color(0.2, 0.8, 0.2, 1.0)
 		elif power < 0.66:
 			$Angle.default_color = Color(0.8, 0.8, 0.2, 1.0)
+		elif power >= 0.98 and Globals.max_power_tail_style == Globals.MaxPowerTailStyle.FLAME:
+			var pulse: float = 0.5 + 0.5 * sin(float(Globals.ticks) * 0.45)
+			$Angle.default_color = Color(1.0, 0.32, 0.04, 1.0).lerp(Color(1.0, 0.88, 0.16, 1.0), pulse)
+		elif power >= 0.98 and Globals.max_power_tail_style == Globals.MaxPowerTailStyle.RAINBOW:
+			$Angle.default_color = Color.from_hsv(fposmod(float(Globals.ticks) * 0.035, 1.0), 0.92, 1.0, 1.0)
 		else:
 			$Angle.default_color = Color(0.8, 0.2, 0.2, 1.0)
 		cur_skater.charging = true

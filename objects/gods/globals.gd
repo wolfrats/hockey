@@ -146,9 +146,22 @@ const GAME_MODE_INFO: Array[Dictionary] = [
 
 const STANDARD_TEAM_COUNT: int = 32
 
+enum MaxPowerTailStyle {
+	OFF,
+	FLAME,
+	RAINBOW,
+}
+
+const MAX_POWER_TAIL_LABELS: Array[String] = [
+	"Off",
+	"Flame",
+	"Rainbow",
+]
+
 var home_team_index: int = 0
 var away_team_index: int = 1
 var allow_fun_teams: bool = false
+var max_power_tail_style: int = MaxPowerTailStyle.OFF
 var allow_goalie_control: bool = false
 var home_ai_difficulty: int = 0
 var away_ai_difficulty: int = 0
@@ -721,6 +734,20 @@ func set_allow_fun_teams(enabled: bool) -> void:
 	if clamp_selected_teams():
 		update_team_textures()
 	save_settings()
+
+func get_max_power_tail_label(style: int = -1) -> String:
+	var idx: int = clampi(max_power_tail_style if style < 0 else style, 0, MAX_POWER_TAIL_LABELS.size() - 1)
+	return MAX_POWER_TAIL_LABELS[idx]
+
+func set_max_power_tail_style(style: int) -> void:
+	max_power_tail_style = clampi(style, 0, MAX_POWER_TAIL_LABELS.size() - 1)
+	save_settings()
+
+func cycle_max_power_tail_style(step: int = 1) -> int:
+	var count: int = MAX_POWER_TAIL_LABELS.size()
+	max_power_tail_style = (max_power_tail_style + step + count) % count
+	save_settings()
+	return max_power_tail_style
 
 func get_active_game_mode() -> int:
 	if Season != null and Season.season_on:
@@ -1356,6 +1383,7 @@ func load_settings() -> void:
 			"Settings", "use_onscreen_controls", DisplayServer.is_touchscreen_available()
 		)
 		allow_fun_teams = bool(config.get_value("Settings", "allow_fun_teams", false))
+		max_power_tail_style = clampi(int(config.get_value("Settings", "max_power_tail_style", MaxPowerTailStyle.OFF)), 0, MAX_POWER_TAIL_LABELS.size() - 1)
 		home_team_index = int(config.get_value("Settings", "home_team_index", 0))
 		away_team_index = int(config.get_value("Settings", "away_team_index", 1))
 		sfx_volume = clampf(float(config.get_value("Settings", "sfx_volume", 1.0)), 0.0, 1.0)
@@ -1399,6 +1427,7 @@ func save_settings() -> void:
 	var config = ConfigFile.new()
 	config.set_value("Settings", "use_onscreen_controls", use_onscreen_controls)
 	config.set_value("Settings", "allow_fun_teams", allow_fun_teams)
+	config.set_value("Settings", "max_power_tail_style", max_power_tail_style)
 	config.set_value("Settings", "home_team_index", home_team_index)
 	config.set_value("Settings", "away_team_index", away_team_index)
 	config.set_value("Settings", "sfx_volume", sfx_volume)

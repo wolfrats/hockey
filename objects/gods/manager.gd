@@ -1401,6 +1401,7 @@ func set_replay_capture_frame(prev_offset: int, target_offset: int) -> void:
 					var node = instance_from_id(id)
 					if node != null and is_instance_valid(node) and node is Puck:
 						node.replay_possessed = data.get("possessed", false)
+						node.set_replay_tail_style(int(data.get("tail_style", Globals.MaxPowerTailStyle.OFF)))
 						node.global_position = data["position"]
 						node.rotation = data["rotation"]
 						node.visible = data["visible"]
@@ -1740,6 +1741,7 @@ func _apply_replay_frame(frame_data: Dictionary, snap_interpolation: bool = fals
 				node.posessor.puck = null
 			node.posessor = null
 			node.replay_possessed = data.get("possessed", false)
+			node.set_replay_tail_style(int(data.get("tail_style", Globals.MaxPowerTailStyle.OFF)))
 			node.global_position = data["position"]
 			node.rotation = data["rotation"]
 			node.visible = data["visible"]
@@ -1865,6 +1867,8 @@ func stop_replay() -> void:
 	for p in get_tree().get_nodes_in_group("pucks"):
 		if "replay_possessed" in p:
 			p.replay_possessed = false
+		if p is Puck:
+			p.set_replay_tail_style(Globals.MaxPowerTailStyle.OFF)
 	for s in get_tree().get_nodes_in_group("skaters"):
 		if s is Skater:
 			s.replay_grab_target = null
@@ -1960,7 +1964,8 @@ func _physics_process(_delta: float) -> void:
 				"position": p.global_position,
 				"rotation": p.rotation,
 				"visible": p.visible,
-				"possessed": p.posessor != null
+				"possessed": p.posessor != null,
+				"tail_style": p.get_trail_style() if p is Puck else Globals.MaxPowerTailStyle.OFF
 			}
 
 		if main_camera != null:

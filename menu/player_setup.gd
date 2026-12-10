@@ -29,6 +29,7 @@ var away_swatch: ColorRect = null
 var home_badges_box: HBoxContainer = null
 var away_badges_box: HBoxContainer = null
 var fun_teams_btn: Button = null
+var tail_style_btn: Button = null
 
 var slot_rows: Array[Dictionary] = []
 var joy_axis_state: Dictionary = {} # device_id -> {"x": int, "y": int}
@@ -212,7 +213,7 @@ func _build_board_ui() -> void:
 	for i in range(MAX_PLAYERS):
 		slot_rows.append(_create_player_slot_row(i))
 
-	# Fun Teams Option Strip
+	# Game Options Strip (Fun Teams + Max Power Shot Tail)
 	var options_panel := PanelContainer.new()
 	options_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	options_panel.add_theme_stylebox_override(
@@ -222,36 +223,84 @@ func _build_board_ui() -> void:
 	board_container.add_child(options_panel)
 
 	var options_hbox := HBoxContainer.new()
-	options_hbox.add_theme_constant_override("separation", 12)
+	options_hbox.add_theme_constant_override("separation", 14)
 	options_panel.add_child(options_hbox)
+
+	var fun_group := HBoxContainer.new()
+	fun_group.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	fun_group.add_theme_constant_override("separation", 10)
+	options_hbox.add_child(fun_group)
 
 	var fun_text_col := VBoxContainer.new()
 	fun_text_col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	fun_text_col.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	fun_text_col.add_theme_constant_override("separation", 0)
-	options_hbox.add_child(fun_text_col)
+	fun_group.add_child(fun_text_col)
 
 	var fun_title := Label.new()
 	fun_title.text = "Fun Teams"
-	fun_title.add_theme_font_size_override("font_size", 17)
+	fun_title.add_theme_font_size_override("font_size", 16)
 	fun_title.add_theme_color_override("font_color", Color(0.95, 0.97, 1.0))
 	fun_text_col.add_child(fun_title)
 
 	var fun_desc := Label.new()
-	fun_desc.text = "Include bonus teams past the 32 league teams (Pinkertons onward) in team selection"
+	fun_desc.text = "Include bonus teams past the 32 league teams"
+	fun_desc.clip_text = true
+	fun_desc.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	fun_desc.add_theme_font_size_override("font_size", 12)
 	fun_desc.add_theme_color_override("font_color", Color(0.68, 0.77, 0.89))
 	fun_text_col.add_child(fun_desc)
 
 	fun_teams_btn = Button.new()
 	fun_teams_btn.text = "Fun Teams: OFF"
-	fun_teams_btn.custom_minimum_size = Vector2(180, 38)
+	fun_teams_btn.custom_minimum_size = Vector2(158, 38)
 	fun_teams_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	fun_teams_btn.focus_mode = Control.FOCUS_NONE
 	fun_teams_btn.add_theme_font_size_override("font_size", 15)
 	fun_teams_btn.tooltip_text = "Enable or disable bonus teams (Pinkertons onward) in team selection"
 	fun_teams_btn.pressed.connect(_toggle_fun_teams)
-	options_hbox.add_child(fun_teams_btn)
+	fun_group.add_child(fun_teams_btn)
+
+	var opt_divider := ColorRect.new()
+	opt_divider.custom_minimum_size = Vector2(2, 0)
+	opt_divider.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	opt_divider.color = Color(0.32, 0.42, 0.58, 0.55)
+	options_hbox.add_child(opt_divider)
+
+	var tail_group := HBoxContainer.new()
+	tail_group.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	tail_group.add_theme_constant_override("separation", 10)
+	options_hbox.add_child(tail_group)
+
+	var tail_text_col := VBoxContainer.new()
+	tail_text_col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	tail_text_col.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	tail_text_col.add_theme_constant_override("separation", 0)
+	tail_group.add_child(tail_text_col)
+
+	var tail_title := Label.new()
+	tail_title.text = "Max Power Tail"
+	tail_title.add_theme_font_size_override("font_size", 16)
+	tail_title.add_theme_color_override("font_color", Color(0.95, 0.97, 1.0))
+	tail_text_col.add_child(tail_title)
+
+	var tail_desc := Label.new()
+	tail_desc.text = "Optional Flame or Rainbow tail on max power shots"
+	tail_desc.clip_text = true
+	tail_desc.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	tail_desc.add_theme_font_size_override("font_size", 12)
+	tail_desc.add_theme_color_override("font_color", Color(0.68, 0.77, 0.89))
+	tail_text_col.add_child(tail_desc)
+
+	tail_style_btn = Button.new()
+	tail_style_btn.text = "Tail: Off"
+	tail_style_btn.custom_minimum_size = Vector2(158, 38)
+	tail_style_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	tail_style_btn.focus_mode = Control.FOCUS_NONE
+	tail_style_btn.add_theme_font_size_override("font_size", 15)
+	tail_style_btn.tooltip_text = "Cycle max power shot puck tail style (Off, Flame, Rainbow)"
+	tail_style_btn.pressed.connect(_cycle_tail_style)
+	tail_group.add_child(tail_style_btn)
 
 
 func _create_player_slot_row(slot_idx: int) -> Dictionary:
@@ -525,6 +574,12 @@ func _toggle_fun_teams() -> void:
 	update_ui()
 
 
+func _cycle_tail_style() -> void:
+	Globals.cycle_max_power_tail_style(1)
+	_play_ui_sound("Blip2")
+	update_ui()
+
+
 func _input(event: InputEvent) -> void:
 	# Handle Controls Rebind Modal first so nothing leaks to the board or Globals
 	if rebind_overlay != null and is_instance_valid(rebind_overlay):
@@ -591,10 +646,18 @@ func _input(event: InputEvent) -> void:
 			_toggle_fun_teams()
 			get_viewport().set_input_as_handled()
 			return
+		elif ev_code == KEY_T:
+			_cycle_tail_style()
+			get_viewport().set_input_as_handled()
+			return
 
 	elif event is InputEventJoypadButton and event.pressed and not event.is_echo():
 		if event.button_index == JOY_BUTTON_BACK:
 			_toggle_fun_teams()
+			get_viewport().set_input_as_handled()
+			return
+		if event.button_index == JOY_BUTTON_LEFT_SHOULDER or event.button_index == JOY_BUTTON_RIGHT_SHOULDER:
+			_cycle_tail_style()
 			get_viewport().set_input_as_handled()
 			return
 		var dev: int = event.device
@@ -863,11 +926,42 @@ func update_ui() -> void:
 				1, 7
 			)
 
+	if tail_style_btn != null:
+		tail_style_btn.text = "Tail: %s" % Globals.get_max_power_tail_label()
+		match Globals.max_power_tail_style:
+			Globals.MaxPowerTailStyle.FLAME:
+				_apply_button_styles(
+					tail_style_btn,
+					Color(0.42, 0.14, 0.05, 0.94),
+					Color(0.56, 0.20, 0.06, 0.98),
+					Color(1.0, 0.56, 0.16, 0.95),
+					Color(1.0, 0.93, 0.78),
+					2, 7
+				)
+			Globals.MaxPowerTailStyle.RAINBOW:
+				_apply_button_styles(
+					tail_style_btn,
+					Color(0.24, 0.12, 0.42, 0.94),
+					Color(0.34, 0.17, 0.56, 0.98),
+					Color(0.45, 0.90, 1.0, 0.95),
+					Color(0.98, 0.94, 1.0),
+					2, 7
+				)
+			_:
+				_apply_button_styles(
+					tail_style_btn,
+					Color(0.14, 0.16, 0.22, 0.88),
+					Color(0.22, 0.25, 0.33, 0.94),
+					Color(0.38, 0.43, 0.54, 0.85),
+					Color(0.76, 0.80, 0.88),
+					1, 7
+				)
+
 	clear_button.disabled = Globals.player_devices.is_empty()
 	if kb1_joined:
-		footer_hint.text = "Keyboard: A/D Home/Away • W/S Auto-Swap • Tab/R Controls • F Fun Teams • Backspace Leave  |  Gamepad: Stick/D-Pad • Y Swap • X Controls • Select Fun Teams • B Leave • Start Done"
+		footer_hint.text = "Keyboard: A/D Sides • W/S Swap • Tab/R Controls • F Fun Teams • T Shot Tail • Backspace Leave  |  Gamepad: Stick/D-Pad • Y Swap • X Controls • Select Fun • LB/RB Tail • Start Done"
 	else:
-		footer_hint.text = "Gamepad: Left/Right Home/Away • Y Auto-Swap • X Controls • Select Fun Teams • B Leave • Start Done  |  F = Fun Teams  •  Esc = Done"
+		footer_hint.text = "Gamepad: Left/Right Sides • Y Swap • X Controls • Select Fun Teams • LB/RB Shot Tail • B Leave • Start Done  |  F = Fun Teams • T = Shot Tail • Esc = Done"
 
 
 # ==============================================================================
