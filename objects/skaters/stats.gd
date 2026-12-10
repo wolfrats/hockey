@@ -6,7 +6,8 @@ enum ClassTypes {
 	MEDIUM,
 	HEAVY,
 	DMAN,
-	GIANT
+	GIANT,
+	WMEDIUM
 }
 
 class StatBlock extends Node:
@@ -78,6 +79,17 @@ func _init() -> void:
 	Classes[ClassTypes.GIANT].max_health = 330.0
 	Classes[ClassTypes.GIANT].max_block_speed = 950.0
 	Classes[ClassTypes.GIANT].size = "heavy"
+
+	Classes[ClassTypes.WMEDIUM].weight = 1.4
+	Classes[ClassTypes.WMEDIUM].speed = 7.5
+	Classes[ClassTypes.WMEDIUM].sprite_index = 0
+	Classes[ClassTypes.WMEDIUM].shot_power = 0.95
+	Classes[ClassTypes.WMEDIUM].snap_power = 0.3
+	Classes[ClassTypes.WMEDIUM].shot_variance = deg_to_rad(8)
+	Classes[ClassTypes.WMEDIUM].check_damage = 29.0
+	Classes[ClassTypes.WMEDIUM].max_health = 95.0
+	Classes[ClassTypes.WMEDIUM].max_block_speed = 750.0
+	Classes[ClassTypes.WMEDIUM].size = "medium"
 
 
 const TEAMS = [
@@ -745,6 +757,258 @@ const TEAMS = [
 			ClassTypes.LIGHT,
 			ClassTypes.MEDIUM,
 			ClassTypes.LIGHT
+		],
+		"head_color": Color(0.62, 0.114, 0.11, 1.0),
+		"body_color": Color(0.612, 0.051, 0.059, 1.0),
+		"foot_color": Color(0.149, 0.192, 0.286, 1.0),
+		"away_head_color": Color(0.894, 0.91, 0.945, 1.0),
+		"away_body_color": Color(0.788, 0.788, 0.894, 1.0),
+		"away_foot_color": Color(0.094, 0.18, 0.373, 1.0),
+		"popularity": 0.89,
+		"conference": "eastern",
+		"division": "city",
+		"logo": 32,
+		"logo_style": 1
+	},
+	{
+		"name": "Deluge",
+		"composition": [
+			ClassTypes.WMEDIUM,
+			ClassTypes.WMEDIUM,
+			ClassTypes.WMEDIUM,
+			ClassTypes.WMEDIUM,
+			ClassTypes.WMEDIUM,
+		],
+		"head_color": Color(0.62, 0.114, 0.11, 1.0),
+		"body_color": Color(0.612, 0.051, 0.059, 1.0),
+		"foot_color": Color(0.149, 0.192, 0.286, 1.0),
+		"away_head_color": Color(0.894, 0.91, 0.945, 1.0),
+		"away_body_color": Color(0.788, 0.788, 0.894, 1.0),
+		"away_foot_color": Color(0.094, 0.18, 0.373, 1.0),
+		"popularity": 0.89,
+		"conference": "eastern",
+		"division": "city",
+		"logo": 32,
+		"logo_style": 1
+	},
+	{
+		"name": "Hawkeye",
+		"composition": [
+			ClassTypes.WMEDIUM,
+			ClassTypes.WMEDIUM,
+			ClassTypes.WMEDIUM,
+			ClassTypes.WMEDIUM,
+			ClassTypes.WMEDIUM,
+		],
+		"head_color": Color(0.62, 0.114, 0.11, 1.0),
+		"body_color": Color(0.612, 0.051, 0.059, 1.0),
+		"foot_color": Color(0.149, 0.192, 0.286, 1.0),
+		"away_head_color": Color(0.894, 0.91, 0.945, 1.0),
+		"away_body_color": Color(0.788, 0.788, 0.894, 1.0),
+		"away_foot_color": Color(0.094, 0.18, 0.373, 1.0),
+		"popularity": 0.89,
+		"conference": "eastern",
+		"division": "city",
+		"logo": 32,
+		"logo_style": 1
+	},
+	{
+		"name": "Gas Pedals",
+		"composition": [
+			ClassTypes.WMEDIUM,
+			ClassTypes.WMEDIUM,
+			ClassTypes.WMEDIUM,
+			ClassTypes.WMEDIUM,
+			ClassTypes.WMEDIUM,
+		],
+		"head_color": Color(0.62, 0.114, 0.11, 1.0),
+		"body_color": Color(0.612, 0.051, 0.059, 1.0),
+		"foot_color": Color(0.149, 0.192, 0.286, 1.0),
+		"away_head_color": Color(0.894, 0.91, 0.945, 1.0),
+		"away_body_color": Color(0.788, 0.788, 0.894, 1.0),
+		"away_foot_color": Color(0.094, 0.18, 0.373, 1.0),
+		"popularity": 0.89,
+		"conference": "eastern",
+		"division": "city",
+		"logo": 32,
+		"logo_style": 1
+	},
+	{
+		"name": "Mayhem",
+		"composition": [
+			ClassTypes.WMEDIUM,
+			ClassTypes.WMEDIUM,
+			ClassTypes.WMEDIUM,
+			ClassTypes.WMEDIUM,
+			ClassTypes.WMEDIUM,
+		],
+		"head_color": Color(0.62, 0.114, 0.11, 1.0),
+		"body_color": Color(0.612, 0.051, 0.059, 1.0),
+		"foot_color": Color(0.149, 0.192, 0.286, 1.0),
+		"away_head_color": Color(0.894, 0.91, 0.945, 1.0),
+		"away_body_color": Color(0.788, 0.788, 0.894, 1.0),
+		"away_foot_color": Color(0.094, 0.18, 0.373, 1.0),
+		"popularity": 0.89,
+		"conference": "eastern",
+		"division": "city",
+		"logo": 32,
+		"logo_style": 1
+	},
+	{
+		"name": "Seels",
+		"composition": [
+			ClassTypes.WMEDIUM,
+			ClassTypes.WMEDIUM,
+			ClassTypes.WMEDIUM,
+			ClassTypes.WMEDIUM,
+			ClassTypes.WMEDIUM,
+		],
+		"head_color": Color(0.62, 0.114, 0.11, 1.0),
+		"body_color": Color(0.612, 0.051, 0.059, 1.0),
+		"foot_color": Color(0.149, 0.192, 0.286, 1.0),
+		"away_head_color": Color(0.894, 0.91, 0.945, 1.0),
+		"away_body_color": Color(0.788, 0.788, 0.894, 1.0),
+		"away_foot_color": Color(0.094, 0.18, 0.373, 1.0),
+		"popularity": 0.89,
+		"conference": "eastern",
+		"division": "city",
+		"logo": 32,
+		"logo_style": 1
+	},
+	{
+		"name": "Mouth Guards",
+		"composition": [
+			ClassTypes.WMEDIUM,
+			ClassTypes.WMEDIUM,
+			ClassTypes.WMEDIUM,
+			ClassTypes.WMEDIUM,
+			ClassTypes.WMEDIUM,
+		],
+		"head_color": Color(0.62, 0.114, 0.11, 1.0),
+		"body_color": Color(0.612, 0.051, 0.059, 1.0),
+		"foot_color": Color(0.149, 0.192, 0.286, 1.0),
+		"away_head_color": Color(0.894, 0.91, 0.945, 1.0),
+		"away_body_color": Color(0.788, 0.788, 0.894, 1.0),
+		"away_foot_color": Color(0.094, 0.18, 0.373, 1.0),
+		"popularity": 0.89,
+		"conference": "eastern",
+		"division": "city",
+		"logo": 32,
+		"logo_style": 1
+	},
+	{
+		"name": "Staffs",
+		"composition": [
+			ClassTypes.WMEDIUM,
+			ClassTypes.WMEDIUM,
+			ClassTypes.WMEDIUM,
+			ClassTypes.WMEDIUM,
+			ClassTypes.WMEDIUM,
+		],
+		"head_color": Color(0.62, 0.114, 0.11, 1.0),
+		"body_color": Color(0.612, 0.051, 0.059, 1.0),
+		"foot_color": Color(0.149, 0.192, 0.286, 1.0),
+		"away_head_color": Color(0.894, 0.91, 0.945, 1.0),
+		"away_body_color": Color(0.788, 0.788, 0.894, 1.0),
+		"away_foot_color": Color(0.094, 0.18, 0.373, 1.0),
+		"popularity": 0.89,
+		"conference": "eastern",
+		"division": "city",
+		"logo": 32,
+		"logo_style": 1
+	},
+	{
+		"name": "Retreat",
+		"composition": [
+			ClassTypes.WMEDIUM,
+			ClassTypes.WMEDIUM,
+			ClassTypes.WMEDIUM,
+			ClassTypes.WMEDIUM,
+			ClassTypes.WMEDIUM,
+		],
+		"head_color": Color(0.62, 0.114, 0.11, 1.0),
+		"body_color": Color(0.612, 0.051, 0.059, 1.0),
+		"foot_color": Color(0.149, 0.192, 0.286, 1.0),
+		"away_head_color": Color(0.894, 0.91, 0.945, 1.0),
+		"away_body_color": Color(0.788, 0.788, 0.894, 1.0),
+		"away_foot_color": Color(0.094, 0.18, 0.373, 1.0),
+		"popularity": 0.89,
+		"conference": "eastern",
+		"division": "city",
+		"logo": 32,
+		"logo_style": 1
+	},
+	{
+		"name": "Mermaids",
+		"composition": [
+			ClassTypes.WMEDIUM,
+			ClassTypes.WMEDIUM,
+			ClassTypes.WMEDIUM,
+			ClassTypes.WMEDIUM,
+			ClassTypes.WMEDIUM,
+		],
+		"head_color": Color(0.62, 0.114, 0.11, 1.0),
+		"body_color": Color(0.612, 0.051, 0.059, 1.0),
+		"foot_color": Color(0.149, 0.192, 0.286, 1.0),
+		"away_head_color": Color(0.894, 0.91, 0.945, 1.0),
+		"away_body_color": Color(0.788, 0.788, 0.894, 1.0),
+		"away_foot_color": Color(0.094, 0.18, 0.373, 1.0),
+		"popularity": 0.89,
+		"conference": "eastern",
+		"division": "city",
+		"logo": 32,
+		"logo_style": 1
+	},
+	{
+		"name": "Knike",
+		"composition": [
+			ClassTypes.WMEDIUM,
+			ClassTypes.WMEDIUM,
+			ClassTypes.WMEDIUM,
+			ClassTypes.WMEDIUM,
+			ClassTypes.WMEDIUM,
+		],
+		"head_color": Color(0.62, 0.114, 0.11, 1.0),
+		"body_color": Color(0.612, 0.051, 0.059, 1.0),
+		"foot_color": Color(0.149, 0.192, 0.286, 1.0),
+		"away_head_color": Color(0.894, 0.91, 0.945, 1.0),
+		"away_body_color": Color(0.788, 0.788, 0.894, 1.0),
+		"away_foot_color": Color(0.094, 0.18, 0.373, 1.0),
+		"popularity": 0.89,
+		"conference": "eastern",
+		"division": "city",
+		"logo": 32,
+		"logo_style": 1
+	},
+	{
+		"name": "Snow",
+		"composition": [
+			ClassTypes.WMEDIUM,
+			ClassTypes.WMEDIUM,
+			ClassTypes.WMEDIUM,
+			ClassTypes.WMEDIUM,
+			ClassTypes.WMEDIUM,
+		],
+		"head_color": Color(0.62, 0.114, 0.11, 1.0),
+		"body_color": Color(0.612, 0.051, 0.059, 1.0),
+		"foot_color": Color(0.149, 0.192, 0.286, 1.0),
+		"away_head_color": Color(0.894, 0.91, 0.945, 1.0),
+		"away_body_color": Color(0.788, 0.788, 0.894, 1.0),
+		"away_foot_color": Color(0.094, 0.18, 0.373, 1.0),
+		"popularity": 0.89,
+		"conference": "eastern",
+		"division": "city",
+		"logo": 32,
+		"logo_style": 1
+	},
+	{
+		"name": "Times",
+		"composition": [
+			ClassTypes.WMEDIUM,
+			ClassTypes.WMEDIUM,
+			ClassTypes.WMEDIUM,
+			ClassTypes.WMEDIUM,
+			ClassTypes.WMEDIUM,
 		],
 		"head_color": Color(0.62, 0.114, 0.11, 1.0),
 		"body_color": Color(0.612, 0.051, 0.059, 1.0),

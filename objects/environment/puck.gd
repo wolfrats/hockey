@@ -38,6 +38,8 @@ var _pending_shot_tail_style: int = Globals.MaxPowerTailStyle.OFF
 var excepted_skaters: Dictionary = {}
 var overlapping_fast_skaters: Dictionary[int, bool] = {}
 var pass_through_cooldowns: Dictionary[int, float] = {}
+var _shooter_exception_body: PhysicsBody2D = null
+var _shooter_exception_timer: float = 0.0
 var _prev_collision_pos: Vector2 = Vector2.ZERO
 var _has_prev_collision_pos: bool = false
 var _prev_speed: float = 0.0
@@ -89,6 +91,7 @@ func home(target_pos: Vector2 = Vector2.INF) -> void:
 	last_possessor_info = {}
 	assist_possessor_info = {}
 	_reset_shot_tracking()
+	_clear_shooter_collision_exception()
 	_reset_net_tracking()
 	if has_node("Trail"):
 		$Trail.clear()
@@ -141,10 +144,45 @@ func _can_skater_intercept(skater: Skater, puck_speed: float) -> bool:
 		return true
 	return puck_speed <= skater.statbook.max_block_speed
 
+func _set_shooter_collision_exception(body: PhysicsBody2D) -> void:
+	_clear_shooter_collision_exception()
+	if body != null and is_instance_valid(body):
+		_shooter_exception_body = body
+		_shooter_exception_timer = 0.35
+		add_collision_exception_with(body)
+
+func _clear_shooter_collision_exception() -> void:
+	if _shooter_exception_body != null:
+		if is_instance_valid(_shooter_exception_body):
+			var shooter_id: int = _shooter_exception_body.get_instance_id()
+			if not excepted_skaters.has(shooter_id):
+				remove_collision_exception_with(_shooter_exception_body)
+		_shooter_exception_body = null
+	_shooter_exception_timer = 0.0
+
+func _update_shooter_collision_exception(delta: float) -> void:
+	if _shooter_exception_body == null:
+		return
+	if not is_instance_valid(_shooter_exception_body) or posessor != null or needs_reset:
+		_clear_shooter_collision_exception()
+		return
+	_shooter_exception_timer -= delta
+	if _shooter_exception_timer <= 0.0:
+		_clear_shooter_collision_exception()
+		return
+	if freeze:
+		return
+	var puck_circle := _get_body_collision_circle(self)
+	var shooter_circle := _get_body_collision_circle(_shooter_exception_body)
+	var offset: Vector2 = (puck_circle["center"] as Vector2) - (shooter_circle["center"] as Vector2)
+	var clear_dist: float = float(puck_circle["radius"]) + float(shooter_circle["radius"]) + 8.0
+	if offset.length_squared() > clear_dist * clear_dist and linear_velocity.dot(offset) >= 0.0:
+		_clear_shooter_collision_exception()
+
 func _clear_skater_collision_exceptions() -> void:
 	for skater_id in excepted_skaters:
 		var skater = excepted_skaters[skater_id]
-		if is_instance_valid(skater):
+		if is_instance_valid(skater) and skater != _shooter_exception_body:
 			remove_collision_exception_with(skater)
 	excepted_skaters.clear()
 
@@ -170,7 +208,7 @@ func _update_skater_collision_exceptions(puck_speed: float) -> void:
 			to_remove.append(skater_id)
 	for skater_id in to_remove:
 		var skater = excepted_skaters[skater_id]
-		if is_instance_valid(skater):
+		if is_instance_valid(skater) and skater != _shooter_exception_body:
 			remove_collision_exception_with(skater)
 		excepted_skaters.erase(skater_id)
 
@@ -269,6 +307,7 @@ func _physics_process(delta: float) -> void:
 	var is_replay: bool = Globals.manager != null and Globals.manager.is_replay
 
 	if not is_replay:
+		_update_shooter_collision_exception(delta)
 		if posessor == null and not freeze and colidable:
 			update_net_crossing()
 		elif posessor != null:
@@ -406,6 +445,7 @@ func assign_possessor(body: Skater) -> void:
 	var prev_possessor = posessor
 	needs_reset = false
 	_reset_shot_tracking()
+	_clear_shooter_collision_exception()
 	_reset_net_tracking()
 
 	if posessor:
@@ -459,6 +499,8 @@ func assign_possessor(body: Skater) -> void:
 
 func do_shoot(vector):
 	freeze = false
+	linear_velocity = Vector2.ZERO
+	angular_velocity = 0.0
 	apply_impulse(vector)
 	var new_transform = get_transform() 
 	new_transform.origin = global_position
@@ -499,6 +541,7 @@ func shoot(shooter, vector, is_max_power: bool = false) -> bool:
 	Globals.manager.shot.emit(shooter_home_team, global_position, vector)
 	posessor = null
 	blocklist[shooter] = 0.25
+	_set_shooter_collision_exception(shooter_skater)
 
 	pass_through_cooldowns.clear()
 	overlapping_fast_skaters.clear()

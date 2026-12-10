@@ -13,6 +13,7 @@ var _last_health_ratio: float = -1.0
 var _circle_fill_mat: ShaderMaterial = null
 var _pointer_node: Sprite2D = null
 var _angle_node: Line2D = null
+var _was_charging_shoot: bool = false
 
 func _ready() -> void:
 	_pointer_node = get_node_or_null("Pointer") as Sprite2D
@@ -164,9 +165,15 @@ func _physics_process(_delta: float) -> void:
 				skater.release_grab()
 				if "sprinting" in skater:
 					skater.sprinting = false
+				if "charging" in skater:
+					skater.charging = false
 				skater.ghost = null
 				newskater.ghost = self
 				skater = newskater
+				_was_charging_shoot = false
+				power = 0
+				if _angle_node != null:
+					_angle_node.visible = false
 				return
 
 func get_best_pass_target(cur_skater, input_dir: Vector2) -> Node2D:
@@ -202,11 +209,22 @@ func get_pass_direction(shooter: Skater, teammate: Skater) -> Vector2:
 	var predicted_target = to_target + (target_velocity * intercept_time / 20.0)
 	return predicted_target.normalized()
 
+func _get_default_shot_dir(cur_skater) -> Vector2:
+	if cur_skater != null:
+		if "facing_dir" in cur_skater and cur_skater.facing_dir is Vector2 and cur_skater.facing_dir.length_squared() > 0.0001:
+			return cur_skater.facing_dir.normalized()
+		if "linear_velocity" in cur_skater and cur_skater.linear_velocity is Vector2 and cur_skater.linear_velocity.length_squared() > 1.0:
+			return cur_skater.linear_velocity.normalized()
+		if "home_team" in cur_skater:
+			return Vector2.RIGHT if cur_skater.home_team else Vector2.LEFT
+	return Vector2.RIGHT
+
 func handle(_delta: float, cur_skater) -> void:
 	self.skater = cur_skater
 	if cur_skater is Skater and (cur_skater.anim_state == "fighting" or cur_skater.anim_state == "fight_spectate"):
 		$Angle.visible = false
 		power = 0
+		_was_charging_shoot = false
 		return
 	var dx = get_axis_custom("skate_x")
 	var dy = get_axis_custom("skate_y")
@@ -238,8 +256,11 @@ func handle(_delta: float, cur_skater) -> void:
 				var dir = ((cur_skater.global_position + Vector2(6, 30)) - node.global_position).normalized()
 				node.shoot(dir, 0.5, 0)
 				break
-	if is_action_just_pressed_custom("shoot"):
-		shot_dir = Vector2(dx, dy)
+	var input_vec := Vector2(dx, dy)
+	var has_aim_input: bool = input_vec.length_squared() > 0.0001
+	var shoot_just_pressed: bool = is_action_just_pressed_custom("shoot")
+	if shoot_just_pressed:
+		shot_dir = input_vec.normalized() if has_aim_input else _get_default_shot_dir(cur_skater)
 	if not is_action_pressed_custom("shoot"):
 		#if ((dx != 0) or (dy != 0)): cur_skater.counter += 1
 		cur_skater.impulse(dx, dy)
@@ -247,9 +268,19 @@ func handle(_delta: float, cur_skater) -> void:
 		#power = 0
 		$Angle.visible = false
 		cur_skater.charging = false
+		_was_charging_shoot = false
 	else:
-		if dx != 0 or dy != 0:
-			shot_dir = shot_dir.lerp(Vector2(dx, dy), 0.1)
+		if not _was_charging_shoot or shot_dir.length_squared() < 0.0001:
+			if not shoot_just_pressed:
+				shot_dir = input_vec.normalized() if has_aim_input else _get_default_shot_dir(cur_skater)
+		elif has_aim_input:
+			var target_dir := input_vec.normalized()
+			shot_dir = Vector2.from_angle(lerp_angle(shot_dir.angle(), target_dir.angle(), 0.12))
+		else:
+			shot_dir = shot_dir.normalized()
+		_was_charging_shoot = true
+		if "facing_dir" in cur_skater and shot_dir.length_squared() > 0.0001:
+			cur_skater.facing_dir = shot_dir
 		$Angle.visible = true
 		power += charge
 		if power > 1:
@@ -270,11 +301,14 @@ func handle(_delta: float, cur_skater) -> void:
 		else:
 			$Angle.default_color = Color(0.8, 0.2, 0.2, 1.0)
 		cur_skater.charging = true
-		$Angle.set_point_position(1, shot_dir.normalized() * (power * 64 + 16))
+		$Angle.set_point_position(1, shot_dir * (power * 64.0 + 16.0))
 	if is_action_just_released_custom("shoot"):
+		if shot_dir.length_squared() < 0.0001:
+			shot_dir = _get_default_shot_dir(cur_skater)
 		if cur_skater.puck:
 			cur_skater.shoot(shot_dir, power)
 		power = 0
+		_was_charging_shoot = false
 
 
 
