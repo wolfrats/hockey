@@ -89,7 +89,7 @@ func _init() -> void:
 	Classes[ClassTypes.WMEDIUM].check_damage = 29.0
 	Classes[ClassTypes.WMEDIUM].max_health = 95.0
 	Classes[ClassTypes.WMEDIUM].max_block_speed = 750.0
-	Classes[ClassTypes.WMEDIUM].size = "medium"
+	Classes[ClassTypes.WMEDIUM].size = "wmedium"
 
 
 const TEAMS = [
