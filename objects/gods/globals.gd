@@ -446,7 +446,7 @@ func update_team_textures() -> void:
 			"Grab Left", "Grab Down", "Grab Up", "Pummel Down", "Pummel Up", "Shoot Left", "Die 1", "Celly 1",
 			"Fight", "Fight Move", "Fight Jab", "Fight Cross", "Fight Uppercut"
 		]
-		for t in ["light", "medium", "heavy"]:
+		for t in ["light", "medium", "heavy", "wmedium"]:
 			home_textures[t] = {}
 			away_textures[t] = {}
 			for s in sprites:
