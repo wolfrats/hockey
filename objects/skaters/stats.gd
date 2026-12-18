@@ -1065,6 +1065,27 @@ const TEAMS = [
 		"logo_style": 1
 	},
 	{
+		"name": "Cola Cola Team",
+		"composition": [
+			ClassTypes.LIGHT,
+			ClassTypes.LIGHT,
+			ClassTypes.WMEDIUM,
+			ClassTypes.WMEDIUM,
+			ClassTypes.WMEDIUM
+		],
+		"head_color": Color(1, 1, 1, 1),
+		"body_color": Color(1.0, 0.002, 0.142, 1.0),
+		"foot_color": Color(1.0, 0.0, 0.188, 1.0),
+		"away_head_color": Color(1, 0, 0),
+		"away_body_color": Color(1, 1, 1),
+		"away_foot_color": Color(1.0, 0.052, 0.0, 1.0),
+		"popularity": 0.50,
+		"conference": "n/a",
+		"division": "n/a",
+		"logo": 34,
+		"logo_style": 1
+	},
+	{
 		"name": "Giants",
 		"composition": [
 			ClassTypes.GIANT,
