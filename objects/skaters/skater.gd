@@ -251,8 +251,14 @@ func home() -> void:
 	penalty_time = 0.0
 	is_major_penalty = false
 	holding = 0
+	charging = false
 	sprinting = false
 	celebrating = false
+	if ai != null:
+		if "is_charging" in ai:
+			ai.set("is_charging", false)
+		if "power" in ai:
+			ai.set("power", 0.0)
 	fight_anim_override = ""
 	fight_frame_override = -1
 	fight_flip_override = 0

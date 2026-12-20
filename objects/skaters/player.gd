@@ -219,7 +219,16 @@ func _get_default_shot_dir(cur_skater) -> Vector2:
 			return Vector2.RIGHT if cur_skater.home_team else Vector2.LEFT
 	return Vector2.RIGHT
 
+func reset_charge_state() -> void:
+	power = 0.0
+	charge = 0.03
+	_was_charging_shoot = false
+	if _angle_node != null:
+		_angle_node.visible = false
+
 func handle(_delta: float, cur_skater) -> void:
+	if skater != null and cur_skater != skater:
+		return
 	self.skater = cur_skater
 	if cur_skater is Skater and (cur_skater.anim_state == "fighting" or cur_skater.anim_state == "fight_spectate"):
 		$Angle.visible = false

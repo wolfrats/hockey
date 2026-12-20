@@ -869,11 +869,13 @@ func setup_shootout_turn() -> void:
 		if ref.has_method("set_shootout_hidden"):
 			ref.set_shootout_hidden(true)
 
-	# Return goalies to net
+	# Return goalies to net and clear any prior shootout control
 	for g in goalies:
 		if is_instance_valid(g):
 			if g.pulled:
 				g.return_to_net()
+			g.ghost = null
+			g.charging = false
 			g.home()
 
 	# Pick active shooter
@@ -908,12 +910,12 @@ func setup_shootout_turn() -> void:
 
 	# Assign human player ghosts to shooter / goalie (rotating among co-op teammates)
 	var def_goalie := get_team_goalie(not shootout_turn_home)
-	if def_goalie:
-		def_goalie.ghost = null
 	var off_humans: Array = []
 	var def_humans: Array = []
 	for p in get_active_players():
 		p.skater = null
+		if p.has_method("reset_charge_state"):
+			p.reset_charge_state()
 		var idx: int = p.player_index
 		var choice: int = Globals.player_teams[idx] if (idx >= 0 and idx < Globals.player_teams.size()) else 0
 		var player_is_home: bool = (choice == 0)
@@ -1041,7 +1043,12 @@ func conclude_shootout_attempt(scored: bool, no_goal_banner: String = "") -> voi
 
 	for p in get_tree().get_nodes_in_group("pucks"):
 		if p is Puck:
-			p.freeze = true
+			if p.posessor:
+				p.posessor.puck = null
+				p.posessor = null
+			p.linear_velocity = Vector2.ZERO
+			p.angular_velocity = 0.0
+			p.set_deferred("freeze", true)
 			p.colidable = false
 
 	Globals.match_shootout_log.append({
