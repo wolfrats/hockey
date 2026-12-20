@@ -285,7 +285,7 @@ func _build_board_ui() -> void:
 	tail_text_col.add_child(tail_title)
 
 	var tail_desc := Label.new()
-	tail_desc.text = "Optional Flame or Rainbow tail on max power shots"
+	tail_desc.text = "Optional trail effect on max power shots"
 	tail_desc.clip_text = true
 	tail_desc.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	tail_desc.add_theme_font_size_override("font_size", 12)
@@ -298,7 +298,7 @@ func _build_board_ui() -> void:
 	tail_style_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	tail_style_btn.focus_mode = Control.FOCUS_NONE
 	tail_style_btn.add_theme_font_size_override("font_size", 15)
-	tail_style_btn.tooltip_text = "Cycle max power shot puck tail style (Off, Flame, Rainbow)"
+	tail_style_btn.tooltip_text = "Cycle max power shot puck tail style (Off, Flame, Rainbow, Lightning, Frost, Galaxy)"
 	tail_style_btn.pressed.connect(_cycle_tail_style)
 	tail_group.add_child(tail_style_btn)
 
@@ -945,6 +945,33 @@ func update_ui() -> void:
 					Color(0.34, 0.17, 0.56, 0.98),
 					Color(0.45, 0.90, 1.0, 0.95),
 					Color(0.98, 0.94, 1.0),
+					2, 7
+				)
+			Globals.MaxPowerTailStyle.LIGHTNING:
+				_apply_button_styles(
+					tail_style_btn,
+					Color(0.08, 0.20, 0.46, 0.94),
+					Color(0.12, 0.29, 0.62, 0.98),
+					Color(0.38, 0.88, 1.0, 0.98),
+					Color(0.90, 0.98, 1.0),
+					2, 7
+				)
+			Globals.MaxPowerTailStyle.FROST:
+				_apply_button_styles(
+					tail_style_btn,
+					Color(0.09, 0.26, 0.38, 0.94),
+					Color(0.14, 0.36, 0.52, 0.98),
+					Color(0.62, 0.92, 1.0, 0.95),
+					Color(0.92, 0.99, 1.0),
+					2, 7
+				)
+			Globals.MaxPowerTailStyle.GALAXY:
+				_apply_button_styles(
+					tail_style_btn,
+					Color(0.15, 0.07, 0.32, 0.94),
+					Color(0.24, 0.11, 0.46, 0.98),
+					Color(0.86, 0.38, 1.0, 0.95),
+					Color(1.0, 0.94, 0.78),
 					2, 7
 				)
 			_:

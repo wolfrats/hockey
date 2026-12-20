@@ -125,7 +125,7 @@ func update_schedule() -> void:
 		var r: int = int(playoffs.get("round", 0))
 		if r >= 0 and r < rounds.size():
 			var round_lbl := Label.new()
-			round_lbl.text = Season.ROUND_NAMES[clampi(r, 0, Season.ROUND_NAMES.size() - 1)]
+			round_lbl.text = Season.get_playoff_round_name(r)
 			round_lbl.add_theme_color_override("font_color", Color(0.65, 0.85, 1.0))
 			schedule_container.add_child(round_lbl)
 			var player_team: int = int(Season.season_data["player_team"])
@@ -177,11 +177,44 @@ func update_schedule() -> void:
 				lbl.add_theme_color_override("font_color", Color(1, 1, 0))
 
 			schedule_container.add_child(lbl)
+		else:
+			var lbl = Label.new()
+			lbl.text = "Week %d: Bye Week" % (w + 1)
+			if w < int(Season.season_data["current_week"]):
+				lbl.add_theme_color_override("font_color", Color(0.5, 0.5, 0.5))
+			elif w == int(Season.season_data["current_week"]):
+				lbl.add_theme_color_override("font_color", Color(1, 1, 0))
+			schedule_container.add_child(lbl)
 
 func update_standings() -> void:
 	_clear_container(standings_container)
 
 	var teams_records: Array = Season.get_sorted_standings()
+	if Season.get_league() != "large":
+		var po_spots: int = Season.get_playoff_team_count()
+		var hdr = Label.new()
+		hdr.text = "-- %s League (Top %d Playoff) --" % [Season.get_league_name(), po_spots]
+		hdr.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		hdr.add_theme_color_override("font_color", Color(0.6, 0.6, 1.0))
+		standings_container.add_child(hdr)
+
+		for i in range(teams_records.size()):
+			var r = teams_records[i]
+			var rank: int = i + 1
+			var t_name: String = StatBook.TEAMS[r["id"]]["name"]
+			var po_mark: String = "*" if rank <= po_spots else " "
+			var otl_total: int = int(r.get("otl", 0)) + int(r.get("ties", 0))
+			var lbl = Label.new()
+			lbl.text = "%s%d. %s — %d-%d-%d (%d PTS)" % [
+				po_mark, rank, t_name, r["wins"], r["losses"], otl_total, r["pts"]
+			]
+			if r["id"] == int(Season.season_data["player_team"]):
+				lbl.add_theme_color_override("font_color", Color(1, 1, 0))
+			elif rank <= po_spots:
+				lbl.add_theme_color_override("font_color", Color(0.85, 1.0, 0.85))
+			standings_container.add_child(lbl)
+		return
+
 	var divisions = {
 		"city": [],
 		"coastal": [],
@@ -246,7 +279,7 @@ func update_matchup() -> void:
 		var active: Dictionary = Season.get_player_active_series()
 		var playoffs: Dictionary = Season.season_data.get("playoffs", {})
 		var r: int = int(playoffs.get("round", 0))
-		var round_name: String = Season.ROUND_NAMES[clampi(r, 0, Season.ROUND_NAMES.size() - 1)]
+		var round_name: String = Season.get_playoff_round_name(r)
 
 		if active.is_empty():
 			Season.simulate_remaining_playoffs()
@@ -279,6 +312,8 @@ func update_matchup() -> void:
 		return
 
 	is_season_over = false
+	home_team = -1
+	away_team = -1
 	matchup_title.text = "Week %d of %d" % [week + 1, Season.season_data["schedule"].size()]
 
 	var matches = Season.season_data["schedule"][week]
@@ -289,6 +324,12 @@ func update_matchup() -> void:
 			home_team = h
 			away_team = a
 			break
+
+	if home_team < 0 or away_team < 0:
+		matchup_label.text = "Bye Week\nNo game scheduled this week"
+		%Play.visible = true
+		%Play.text = "Sim Bye Week"
+		return
 
 	var h_name = StatBook.TEAMS[home_team]["name"]
 	var a_name = StatBook.TEAMS[away_team]["name"]
@@ -302,11 +343,22 @@ func _populate_bracket_tab() -> void:
 	var player_team: int = int(Season.season_data["player_team"])
 
 	if phase == "regular":
+		var series_len: int = int(Season.season_data.get("series_length", 3))
+		var fmt_str: String = "Single Elimination" if series_len == 1 else ("Best of %d" % series_len)
 		var info := Label.new()
-		info.text = "Playoffs begin after Week %d!\nTop 4 teams from each division qualify for the 16-team Open Practice Cup Bracket.\nPlayoff Series Format: Best of %d" % [
-			Season.season_data["schedule"].size(),
-			int(Season.season_data.get("series_length", 3))
-		]
+		if Season.get_league() == "large":
+			info.text = "Playoffs begin after Week %d!\nTop 4 teams from each division qualify for the 16-team Open Practice Cup Bracket.\nPlayoff Series Format: %s" % [
+				Season.season_data["schedule"].size(),
+				fmt_str
+			]
+		else:
+			var po_count: int = Season.get_playoff_team_count()
+			info.text = "Playoffs begin after Week %d!\nTop %d teams qualify for the %d-team Open Practice Cup Bracket.\nPlayoff Series Format: %s" % [
+				Season.season_data["schedule"].size(),
+				po_count,
+				po_count,
+				fmt_str
+			]
 		info.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		alt_vbox.add_child(info)
 		return
@@ -324,7 +376,7 @@ func _populate_bracket_tab() -> void:
 
 	for r in range(rounds.size()):
 		var hdr := Label.new()
-		hdr.text = "=== %s ===" % Season.ROUND_NAMES[clampi(r, 0, Season.ROUND_NAMES.size() - 1)]
+		hdr.text = "=== %s ===" % Season.get_playoff_round_name(r)
 		hdr.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		hdr.add_theme_color_override("font_color", Color(0.65, 0.85, 1.0))
 		alt_vbox.add_child(hdr)
@@ -427,7 +479,9 @@ func _populate_roster_tab() -> void:
 		Stats.ClassTypes.LIGHT: "Light",
 		Stats.ClassTypes.MEDIUM: "Medium",
 		Stats.ClassTypes.HEAVY: "Heavy",
-		Stats.ClassTypes.DMAN: "D-Man"
+		Stats.ClassTypes.DMAN: "D-Man",
+		Stats.ClassTypes.GIANT: "Giant",
+		Stats.ClassTypes.WMEDIUM: "W-Medium"
 	}
 	var skaters: Array = roster.get("skaters", [])
 	for i in range(skaters.size()):
@@ -898,7 +952,13 @@ func _on_back_pressed() -> void:
 	get_tree().change_scene_to_file("res://menu/main_menu.tscn")
 
 func _on_play_pressed() -> void:
-	if is_season_over or home_team < 0 or away_team < 0:
+	if is_season_over:
+		return
+	if home_team < 0 or away_team < 0:
+		if str(Season.season_data.get("phase", "regular")) == "regular":
+			Season.simulate_other_matches()
+			Season.advance_week()
+			_refresh_all()
 		return
 
 	Globals.home_team_index = home_team
@@ -909,10 +969,11 @@ func _on_play_pressed() -> void:
 	var good_teams = Season.season_data["good_teams"]
 	var is_playoffs: bool = Season.is_playoff_match()
 	var playoff_round: int = int(Season.season_data.get("playoffs", {}).get("round", 0))
+	var late_playoffs: bool = is_playoffs and Season.is_late_playoff_round(playoff_round)
 
 	if home_team == player_team:
 		Globals.home_ai_difficulty = 0
-		if away_team in good_teams or (is_playoffs and playoff_round >= 2):
+		if away_team in good_teams or late_playoffs:
 			Globals.away_ai_difficulty = 2
 		elif is_playoffs:
 			Globals.away_ai_difficulty = 1
@@ -922,7 +983,7 @@ func _on_play_pressed() -> void:
 		for i in range(Globals.player_teams.size()):
 			Globals.player_teams[i] = 0
 	else:
-		if home_team in good_teams or (is_playoffs and playoff_round >= 2):
+		if home_team in good_teams or late_playoffs:
 			Globals.home_ai_difficulty = 2
 		elif is_playoffs:
 			Globals.home_ai_difficulty = 1

@@ -240,6 +240,12 @@ func _refresh_tail_style_button() -> void:
 			tail_style_btn.add_theme_color_override("font_color", Color(1.0, 0.72, 0.30))
 		Globals.MaxPowerTailStyle.RAINBOW:
 			tail_style_btn.add_theme_color_override("font_color", Color(0.66, 0.92, 1.0))
+		Globals.MaxPowerTailStyle.LIGHTNING:
+			tail_style_btn.add_theme_color_override("font_color", Color(0.46, 0.90, 1.0))
+		Globals.MaxPowerTailStyle.FROST:
+			tail_style_btn.add_theme_color_override("font_color", Color(0.74, 0.95, 1.0))
+		Globals.MaxPowerTailStyle.GALAXY:
+			tail_style_btn.add_theme_color_override("font_color", Color(0.90, 0.64, 1.0))
 		_:
 			tail_style_btn.remove_theme_color_override("font_color")
 

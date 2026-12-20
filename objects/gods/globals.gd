@@ -150,12 +150,18 @@ enum MaxPowerTailStyle {
 	OFF,
 	FLAME,
 	RAINBOW,
+	LIGHTNING,
+	FROST,
+	GALAXY,
 }
 
 const MAX_POWER_TAIL_LABELS: Array[String] = [
 	"Off",
 	"Flame",
 	"Rainbow",
+	"Lightning",
+	"Frost",
+	"Galaxy",
 ]
 
 var home_team_index: int = 0
@@ -180,6 +186,16 @@ const FIRST_NAMES: Array[String] = [
 	"Leon", "Cale", "Quinn", "Jack", "Tage", "Mitch", "Brad", "Patrice",
 	"Anze", "Drew", "Brent", "Shea", "Zdeno", "Tuukka", "Carey", "Marc",
 	"Claude", "Danny", "Bernie", "Rocco", "Biff", "Moose", "Spud", "Rusty"
+]
+
+const FEMININE_FIRST_NAMES: Array[String] = [
+	"Hayley", "Marie", "Hilary", "Kendall", "Sarah", "Meghan", "Angela", "Cammi",
+	"Manon", "Brianna", "Amanda", "Natalie", "Jenny", "Julie", "Monique", "Jocelyne",
+	"Caroline", "Jayna", "Cassie", "Shannon", "Kim", "Renee", "Aerin", "Maddie",
+	"Renata", "Laura", "Melodie", "Rebecca", "Blayre", "Emily", "Erin", "Ella",
+	"Claire", "Abby", "Grace", "Alina", "Noora", "Sanni", "Florence", "Susanna",
+	"Petra", "Lara", "Hannah", "Kelly", "Jillian", "Laila", "Kristen", "Danielle",
+	"Tessa", "Emma", "Sophie", "Chloe", "Maya", "Audrey", "Rachel", "Elena"
 ]
 
 const LAST_NAMES: Array[String] = [
@@ -1450,22 +1466,51 @@ func _pick_unused_number(used_numbers: Dictionary) -> int:
 	return chosen
 
 
-func _pick_unused_name(used_names: Dictionary) -> String:
+func _is_wmedium_class(class_type: int) -> bool:
+	return class_type == Stats.ClassTypes.WMEDIUM
+
+
+func _is_feminine_goalie_team(composition: Array) -> bool:
+	if composition.is_empty():
+		return false
+	for cls in composition:
+		if not _is_wmedium_class(int(cls)):
+			return false
+	return true
+
+
+func _extract_default_masculine_last_name(full_name: String) -> String:
+	var parts: PackedStringArray = full_name.strip_edges().split(" ", false)
+	if parts.size() != 2:
+		return ""
+	if FIRST_NAMES.has(parts[0]) and LAST_NAMES.has(parts[1]):
+		return parts[1]
+	return ""
+
+
+func _pick_unused_name(used_names: Dictionary, use_feminine: bool = false, preferred_last_name: String = "") -> String:
+	var first_pool: Array[String] = FEMININE_FIRST_NAMES if use_feminine else FIRST_NAMES
+	if preferred_last_name != "":
+		for _attempt in range(30):
+			var candidate: String = first_pool[randi() % first_pool.size()] + " " + preferred_last_name
+			if not used_names.has(candidate):
+				used_names[candidate] = true
+				return candidate
 	for _attempt in range(30):
-		var candidate: String = FIRST_NAMES[randi() % FIRST_NAMES.size()] + " " + LAST_NAMES[randi() % LAST_NAMES.size()]
+		var candidate: String = first_pool[randi() % first_pool.size()] + " " + LAST_NAMES[randi() % LAST_NAMES.size()]
 		if not used_names.has(candidate):
 			used_names[candidate] = true
 			return candidate
-	var fallback: String = FIRST_NAMES[randi() % FIRST_NAMES.size()] + " " + LAST_NAMES[randi() % LAST_NAMES.size()]
+	var fallback: String = first_pool[randi() % first_pool.size()] + " " + LAST_NAMES[randi() % LAST_NAMES.size()]
 	used_names[fallback] = true
 	return fallback
 
 
-func _generate_player_profile(used_numbers: Dictionary, used_names: Dictionary = {}) -> Dictionary:
+func _generate_player_profile(used_numbers: Dictionary, used_names: Dictionary = {}, use_feminine: bool = false) -> Dictionary:
 	var st: Array[Color] = random_skin_tone()
 	var eye: Color = random_eye_color()
 	var num: int = _pick_unused_number(used_numbers)
-	var pname: String = _pick_unused_name(used_names)
+	var pname: String = _pick_unused_name(used_names, use_feminine)
 	return {
 		"skin": st[0].to_html(false),
 		"nose": st[1].to_html(false),
@@ -1492,15 +1537,17 @@ func _is_valid_player_profile(profile: Variant, used_numbers: Dictionary) -> boo
 	return true
 
 
-func _generate_team_roster(skater_count: int) -> Dictionary:
+func _generate_team_roster(composition: Array) -> Dictionary:
 	var used_numbers: Dictionary = {}
 	var used_names: Dictionary = {}
-	var goalie: Dictionary = _generate_player_profile(used_numbers, used_names)
+	var goalie_feminine: bool = _is_feminine_goalie_team(composition)
+	var goalie: Dictionary = _generate_player_profile(used_numbers, used_names, goalie_feminine)
 	var skaters: Array = []
-	for _i in range(skater_count):
+	for i in range(composition.size()):
+		var slot_feminine: bool = _is_wmedium_class(int(composition[i]))
 		skaters.append([
-			_generate_player_profile(used_numbers, used_names),
-			_generate_player_profile(used_numbers, used_names),
+			_generate_player_profile(used_numbers, used_names, slot_feminine),
+			_generate_player_profile(used_numbers, used_names, slot_feminine),
 		])
 	return {
 		"goalie": goalie,
@@ -1508,15 +1555,18 @@ func _generate_team_roster(skater_count: int) -> Dictionary:
 	}
 
 
-func _ensure_team_roster(team_name: String, skater_count: int) -> bool:
+func _ensure_team_roster(team_name: String, composition: Array) -> bool:
+	var skater_count: int = composition.size()
 	if not team_rosters.has(team_name) or not (team_rosters[team_name] is Dictionary):
-		team_rosters[team_name] = _generate_team_roster(skater_count)
+		team_rosters[team_name] = _generate_team_roster(composition)
 		return true
 
 	var dirty: bool = false
 	var roster: Dictionary = team_rosters[team_name]
 	var used_numbers: Dictionary = {}
 	var used_names: Dictionary = {}
+	var goalie_feminine: bool = _is_feminine_goalie_team(composition)
+	var pending_renames: Array[Dictionary] = []
 
 	# Collect valid existing goalie & skater numbers first so generated replacements don't collide
 	var goalie_valid: bool = false
@@ -1525,8 +1575,13 @@ func _ensure_team_roster(team_name: String, skater_count: int) -> bool:
 		used_numbers[roster["goalie"]["number"]] = true
 		var gname: String = str(roster["goalie"].get("name", "")).strip_edges()
 		if gname == "":
-			roster["goalie"]["name"] = _pick_unused_name(used_names)
-			dirty = true
+			pending_renames.append({"profile": roster["goalie"], "feminine": goalie_feminine, "last_name": ""})
+		elif goalie_feminine and not bool(roster["goalie"].get("custom_name", false)):
+			var masc_last: String = _extract_default_masculine_last_name(gname)
+			if masc_last != "":
+				pending_renames.append({"profile": roster["goalie"], "feminine": true, "last_name": masc_last})
+			else:
+				used_names[gname] = true
 		else:
 			used_names[gname] = true
 		goalie_valid = true
@@ -1535,6 +1590,7 @@ func _ensure_team_roster(team_name: String, skater_count: int) -> bool:
 	var valid_slots: Array = []
 	for i in range(skater_count):
 		var slot_arr: Array = existing_skaters[i] if (i < existing_skaters.size() and existing_skaters[i] is Array) else []
+		var slot_feminine: bool = _is_wmedium_class(int(composition[i]))
 		var pair_valid: Array = [false, false]
 		for v in range(2):
 			if v < slot_arr.size() and _is_valid_player_profile(slot_arr[v], used_numbers):
@@ -1542,20 +1598,31 @@ func _ensure_team_roster(team_name: String, skater_count: int) -> bool:
 				used_numbers[slot_arr[v]["number"]] = true
 				var sname: String = str(slot_arr[v].get("name", "")).strip_edges()
 				if sname == "":
-					slot_arr[v]["name"] = _pick_unused_name(used_names)
-					dirty = true
+					pending_renames.append({"profile": slot_arr[v], "feminine": slot_feminine, "last_name": ""})
+				elif slot_feminine and not bool(slot_arr[v].get("custom_name", false)):
+					var masc_last: String = _extract_default_masculine_last_name(sname)
+					if masc_last != "":
+						pending_renames.append({"profile": slot_arr[v], "feminine": true, "last_name": masc_last})
+					else:
+						used_names[sname] = true
 				else:
 					used_names[sname] = true
 				pair_valid[v] = true
 		valid_slots.append(pair_valid)
 
+	for item in pending_renames:
+		var prof: Dictionary = item["profile"]
+		prof["name"] = _pick_unused_name(used_names, bool(item["feminine"]), str(item["last_name"]))
+		dirty = true
+
 	if not goalie_valid:
-		roster["goalie"] = _generate_player_profile(used_numbers, used_names)
+		roster["goalie"] = _generate_player_profile(used_numbers, used_names, goalie_feminine)
 		dirty = true
 
 	var normalized_skaters: Array = []
 	for i in range(skater_count):
 		var slot_arr: Array = existing_skaters[i] if (i < existing_skaters.size() and existing_skaters[i] is Array) else []
+		var slot_feminine: bool = _is_wmedium_class(int(composition[i]))
 		if slot_arr.size() != 2:
 			dirty = true
 		var pair: Array = []
@@ -1563,7 +1630,7 @@ func _ensure_team_roster(team_name: String, skater_count: int) -> bool:
 			if valid_slots[i][v]:
 				pair.append(slot_arr[v])
 			else:
-				pair.append(_generate_player_profile(used_numbers, used_names))
+				pair.append(_generate_player_profile(used_numbers, used_names, slot_feminine))
 				dirty = true
 		normalized_skaters.append(pair)
 	if not roster.has("skaters") or not (roster["skaters"] is Array) or roster["skaters"].size() != skater_count:
@@ -1639,6 +1706,8 @@ func update_roster_player(team_index: int, is_goalie: bool, skater_index: int, v
 	if updates.has("name"):
 		var cleaned: String = str(updates["name"]).strip_edges()
 		if cleaned != "":
+			if cleaned != str(profile.get("name", "")).strip_edges():
+				profile["custom_name"] = true
 			profile["name"] = cleaned
 
 	if updates.has("skin"):
@@ -1706,8 +1775,8 @@ func load_or_generate_rosters() -> void:
 
 	for team_data in StatBook.TEAMS:
 		var team_name: String = team_data["name"]
-		var skater_count: int = team_data["composition"].size()
-		if _ensure_team_roster(team_name, skater_count):
+		var composition: Array = team_data["composition"]
+		if _ensure_team_roster(team_name, composition):
 			dirty = true
 
 	if dirty:
@@ -1725,8 +1794,8 @@ func get_team_roster(team_index: int) -> Dictionary:
 		return {}
 	var team_data: Dictionary = StatBook.TEAMS[team_index]
 	var team_name: String = team_data["name"]
-	var skater_count: int = team_data["composition"].size()
-	if _ensure_team_roster(team_name, skater_count):
+	var composition: Array = team_data["composition"]
+	if _ensure_team_roster(team_name, composition):
 		save_rosters()
 	return team_rosters[team_name]
 

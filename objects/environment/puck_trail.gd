@@ -29,6 +29,13 @@ const RAINBOW_BANDS: Array[Color] = [
 	Color(0.60, 0.18, 0.96, 1.0), # Violet
 ]
 
+const GALAXY_STAR_COLORS: Array[Color] = [
+	Color(1.00, 0.94, 0.62, 1.0), # Starlight Gold
+	Color(0.96, 0.42, 0.98, 1.0), # Nebula Magenta
+	Color(0.45, 0.92, 1.00, 1.0), # Cosmic Cyan
+	Color(0.95, 0.94, 1.00, 1.0), # Star White
+]
+
 var tail_style: int = Globals.MaxPowerTailStyle.OFF
 
 var _points: Array[Vector2] = []
@@ -57,7 +64,7 @@ func _ready() -> void:
 
 
 func set_tail_style(style: int) -> void:
-	var clamped: int = clampi(style, Globals.MaxPowerTailStyle.OFF, Globals.MaxPowerTailStyle.RAINBOW)
+	var clamped: int = clampi(style, Globals.MaxPowerTailStyle.OFF, Globals.MAX_POWER_TAIL_LABELS.size() - 1)
 	if tail_style != clamped:
 		tail_style = clamped
 		queue_redraw()
@@ -226,7 +233,16 @@ func _step_particles(delta: float) -> bool:
 		if age >= lifetime:
 			continue
 		var vel: Vector2 = p["vel"]
-		var drag: float = 0.90 if int(p["style"]) == Globals.MaxPowerTailStyle.FLAME else 0.93
+		var drag: float = 0.93
+		match int(p["style"]):
+			Globals.MaxPowerTailStyle.FLAME:
+				drag = 0.90
+			Globals.MaxPowerTailStyle.LIGHTNING:
+				drag = 0.85
+			Globals.MaxPowerTailStyle.FROST:
+				drag = 0.94
+			Globals.MaxPowerTailStyle.GALAXY:
+				drag = 0.95
 		vel *= pow(drag, delta * 60.0)
 		p["vel"] = vel
 		p["pos"] = (p["pos"] as Vector2) + vel * delta
@@ -238,7 +254,16 @@ func _step_particles(delta: float) -> bool:
 
 
 func _spawn_style_particles(delta: float, head_pos: Vector2, move_dir: Vector2, speed: float) -> void:
-	var spawn_rate: float = 54.0 if tail_style == Globals.MaxPowerTailStyle.FLAME else 40.0
+	var spawn_rate: float = 40.0
+	match tail_style:
+		Globals.MaxPowerTailStyle.FLAME:
+			spawn_rate = 54.0
+		Globals.MaxPowerTailStyle.LIGHTNING:
+			spawn_rate = 48.0
+		Globals.MaxPowerTailStyle.FROST:
+			spawn_rate = 44.0
+		Globals.MaxPowerTailStyle.GALAXY:
+			spawn_rate = 42.0
 	_particle_spawn_accum += delta * spawn_rate
 	var norm := Vector2(-move_dir.y, move_dir.x)
 	var speed_scale: float = clampf(speed / maxf(full_speed, 1.0), 0.5, 1.5)
@@ -273,6 +298,52 @@ func _spawn_style_particles(delta: float, head_pos: Vector2, move_dir: Vector2, 
 				"size": randf_range(3.5, 6.8),
 				"style": Globals.MaxPowerTailStyle.RAINBOW,
 				"band": band_idx,
+				"phase": randf_range(0.0, TAU),
+			})
+		elif tail_style == Globals.MaxPowerTailStyle.LIGHTNING:
+			var back_offset: float = randf_range(2.0, 36.0)
+			var side_offset: float = randf_range(-base_width * 0.95, base_width * 0.95)
+			var snap_side: float = (signf(side_offset) if absf(side_offset) > 0.5 else (1.0 if randf() < 0.5 else -1.0)) * randf_range(75.0, 185.0)
+			var snap_back: float = randf_range(40.0, 140.0) * speed_scale
+			_particles.append({
+				"pos": head_pos - move_dir * back_offset + norm * side_offset,
+				"vel": -move_dir * snap_back + norm * snap_side,
+				"age": 0.0,
+				"lifetime": randf_range(0.10, 0.24),
+				"size": randf_range(6.0, 13.0),
+				"style": Globals.MaxPowerTailStyle.LIGHTNING,
+				"kink": 1.0 if randf() < 0.5 else -1.0,
+				"phase": randf_range(0.0, TAU),
+			})
+		elif tail_style == Globals.MaxPowerTailStyle.FROST:
+			var back_offset: float = randf_range(3.0, 38.0)
+			var side_offset: float = randf_range(-base_width * 0.90, base_width * 0.90)
+			var drift_side: float = (side_offset * 1.8) + randf_range(-36.0, 36.0)
+			var drift_back: float = randf_range(25.0, 88.0) * speed_scale
+			_particles.append({
+				"pos": head_pos - move_dir * back_offset + norm * side_offset,
+				"vel": -move_dir * drift_back + norm * drift_side,
+				"age": 0.0,
+				"lifetime": randf_range(0.24, 0.48),
+				"size": randf_range(3.8, 7.2),
+				"style": Globals.MaxPowerTailStyle.FROST,
+				"is_snowflake": randf() < 0.55,
+				"spin": randf_range(-3.6, 3.6),
+				"phase": randf_range(0.0, TAU),
+			})
+		elif tail_style == Globals.MaxPowerTailStyle.GALAXY:
+			var back_offset: float = randf_range(4.0, 42.0)
+			var side_offset: float = randf_range(-base_width * 1.05, base_width * 1.05)
+			var drift_side: float = (side_offset * 1.2) + randf_range(-28.0, 28.0)
+			var drift_back: float = randf_range(18.0, 74.0) * speed_scale
+			_particles.append({
+				"pos": head_pos - move_dir * back_offset + norm * side_offset,
+				"vel": -move_dir * drift_back + norm * drift_side,
+				"age": 0.0,
+				"lifetime": randf_range(0.26, 0.52),
+				"size": randf_range(3.2, 6.6),
+				"style": Globals.MaxPowerTailStyle.GALAXY,
+				"color_idx": randi() % GALAXY_STAR_COLORS.size(),
 				"phase": randf_range(0.0, TAU),
 			})
 
@@ -452,6 +523,98 @@ func _draw_sparkle_star(center: Vector2, radius: float, col: Color, angle: float
 		var p_next := center + Vector2(cos(a_next), sin(a_next)) * inner_r
 		_draw_tri(center, p_prev, p_tip, core_col, col, tip_col)
 		_draw_tri(center, p_tip, p_next, core_col, tip_col, col)
+
+
+func _hash_signed(seed_val: float) -> float:
+	return fposmod(sin(seed_val) * 43758.5453, 1.0) * 2.0 - 1.0
+
+
+func _draw_tapered_stroke(pts: Array[Vector2], hws: Array[float], cols: Array[Color]) -> void:
+	var n: int = pts.size()
+	if n < 2:
+		return
+	var seg_norms: Array[Vector2] = []
+	seg_norms.resize(n - 1)
+	for i in range(n - 1):
+		var v: Vector2 = pts[i + 1] - pts[i]
+		var l: float = v.length()
+		var d: Vector2 = (v / l) if l > 0.001 else Vector2.RIGHT
+		seg_norms[i] = Vector2(-d.y, d.x)
+
+	var v_l: Array[Vector2] = []
+	var v_r: Array[Vector2] = []
+	v_l.resize(n)
+	v_r.resize(n)
+	for i in range(n):
+		var nm: Vector2
+		if i == 0:
+			nm = seg_norms[0]
+		elif i == n - 1:
+			nm = seg_norms[n - 2]
+		else:
+			var avg: Vector2 = seg_norms[i - 1] + seg_norms[i]
+			var avg_len: float = avg.length()
+			if avg_len > 0.2:
+				nm = avg / avg_len
+				var miter_scale: float = minf(1.0 / maxf(nm.dot(seg_norms[i]), 0.45), 1.6)
+				nm *= miter_scale
+			else:
+				nm = seg_norms[i]
+		v_l[i] = pts[i] + nm * hws[i]
+		v_r[i] = pts[i] - nm * hws[i]
+
+	for i in range(n - 1):
+		if hws[i + 1] <= 0.05:
+			_draw_tri(v_l[i], v_r[i], pts[i + 1], cols[i], cols[i], cols[i + 1])
+		else:
+			_draw_quad_pair(v_l[i], v_r[i], v_l[i + 1], v_r[i + 1], cols[i], cols[i + 1])
+
+
+func _draw_ice_crystal(center: Vector2, radius: float, col: Color, angle: float, is_snowflake: bool) -> void:
+	if radius <= 0.5 or col.a <= 0.005:
+		return
+	var core_col: Color = Color(0.96, 0.99, 1.0, col.a)
+	var edge_col: Color = col
+	if is_snowflake:
+		var inner_r: float = radius * 0.28
+		var step: float = TAU / 6.0
+		for k in range(6):
+			var a_tip: float = angle + float(k) * step
+			var a_prev: float = a_tip - step * 0.5
+			var a_next: float = a_tip + step * 0.5
+			var p_tip := center + Vector2(cos(a_tip), sin(a_tip)) * radius
+			var p_prev := center + Vector2(cos(a_prev), sin(a_prev)) * inner_r
+			var p_next := center + Vector2(cos(a_next), sin(a_next)) * inner_r
+			_draw_tri(center, p_prev, p_tip, core_col, edge_col, edge_col)
+			_draw_tri(center, p_tip, p_next, core_col, edge_col, edge_col.darkened(0.18))
+	else:
+		var dir := Vector2(cos(angle), sin(angle))
+		var perp := Vector2(-dir.y, dir.x)
+		var p_f := center + dir * (radius * 1.45)
+		var p_b := center - dir * (radius * 1.25)
+		var p_l := center + perp * (radius * 0.52)
+		var p_r := center - perp * (radius * 0.52)
+		var shade := edge_col.darkened(0.24)
+		shade.a = col.a * 0.92
+		_draw_tri(center, p_f, p_l, core_col, core_col, edge_col)
+		_draw_tri(center, p_l, p_b, core_col, edge_col, shade)
+		_draw_tri(center, p_b, p_r, core_col, shade, shade)
+		_draw_tri(center, p_r, p_f, core_col, edge_col, core_col)
+
+
+func _draw_spark_bolt(center: Vector2, dir: Vector2, length: float, col: Color, kink: float) -> void:
+	if length <= 1.0 or col.a <= 0.005:
+		return
+	var perp := Vector2(-dir.y, dir.x)
+	var p0 := center - dir * (length * 0.55)
+	var p1 := center + perp * (length * 0.24 * kink)
+	var p2 := center + dir * (length * 0.55)
+	var tip_col := Color(col.r, col.g, col.b, col.a * 0.20)
+	var hot_col := Color(0.95, 0.99, 1.0, col.a)
+	var pts: Array[Vector2] = [p0, p1, p2]
+	var hws: Array[float] = [0.25, clampf(length * 0.14, 0.9, 1.9), 0.25]
+	var cols: Array[Color] = [tip_col, hot_col, tip_col]
+	_draw_tapered_stroke(pts, hws, cols)
 
 
 func reset_color() -> void:
@@ -949,6 +1112,371 @@ func _draw_rainbow_trail(clean_pts: Array[Vector2], raw_total: float) -> void:
 				_draw_quad_pair(b_sl, b_sr, b_el, b_er, cs, ce)
 
 
+func _draw_lightning_trail(clean_pts: Array[Vector2], raw_total: float) -> void:
+	var head_dir := (clean_pts[1] - clean_pts[0]).normalized()
+	var head_center := clean_pts[0] + head_dir * 2.0
+	var zap_pulse: float = 1.0 + 0.16 * sin(_anim_time * 48.0)
+
+	# Outer electric plasma halo around puck head
+	_draw_radial_glow(
+		head_center,
+		base_width * 1.20 * zap_pulse,
+		Color(0.14, 0.54, 1.0, 0.48 * _current_alpha),
+		Color(0.06, 0.22, 0.90, 0.0),
+		12
+	)
+
+	# Layer 0: Deep electric-blue plasma corridor (high contrast against white ice)
+	_draw_flame_layer(
+		clean_pts, raw_total,
+		1.65, 1.0, 0.78, 0.22, 0.064, 32.0, 1.6, 0.0,
+		Color(0.12, 0.42, 1.0, 0.46),
+		Color(0.08, 0.24, 0.88, 0.32),
+		Color(0.05, 0.12, 0.58, 0.14),
+		Color(0.02, 0.06, 0.35, 0.0)
+	)
+
+	# Layer 1: Inner electric-cyan plasma sheath
+	_draw_flame_layer(
+		clean_pts, raw_total,
+		0.84, 0.88, 0.82, 0.30, 0.082, 42.0, 1.2, 1.9,
+		Color(0.55, 0.94, 1.0, 0.78),
+		Color(0.18, 0.64, 1.0, 0.56),
+		Color(0.08, 0.30, 0.92, 0.22),
+		Color(0.04, 0.14, 0.65, 0.0)
+	)
+
+	# Crackling jagged lightning arcs along the trajectory
+	var sub := _subdivide_polyline(clean_pts, raw_total, 18.0, 34, 1.0)
+	var pts: Array[Vector2] = sub["pts"]
+	var dists: Array[float] = sub["dists"]
+	var is_corner: Array[bool] = sub["is_corner"]
+	var n: int = pts.size()
+	if n >= 2:
+		var total: float = maxf(dists[n - 1], 1.0)
+		var step_tick: int = int(floor(_anim_time * 26.0))
+
+		# Precompute per-vertex normals for lateral bolt zig-zag
+		var norms: Array[Vector2] = []
+		norms.resize(n)
+		for i in range(n):
+			var d: Vector2
+			if i == 0:
+				d = (pts[1] - pts[0]).normalized()
+			elif i == n - 1:
+				d = (pts[n - 1] - pts[n - 2]).normalized()
+			else:
+				d = (pts[i + 1] - pts[i - 1]).normalized()
+			norms[i] = Vector2(-d.y, d.x)
+
+		# Secondary electric blue-cyan bolt (wider zig-zag, drawn behind primary)
+		for b in [1, 0]:
+			var bolt_pts: Array[Vector2] = []
+			var bolt_hws: Array[float] = []
+			var bolt_cols: Array[Color] = []
+			bolt_pts.resize(n)
+			bolt_hws.resize(n)
+			bolt_cols.resize(n)
+
+			var amp_scale: float = 0.88 if b == 0 else 1.28
+			var base_stroke: float = 2.6 if b == 0 else 1.85
+			for i in range(n):
+				var t: float = dists[i] / total
+				var fade: float = pow(maxf(1.0 - t, 0.0), 0.55)
+				var jitter: float = 0.0
+				if i > 0 and i < n - 1:
+					var h: float = _hash_signed(float(i) * 12.9898 + float(step_tick) * 7.233 + float(b) * 31.7)
+					var env: float = sin(t * PI) * (0.45 + 0.55 * (1.0 - t))
+					var corner_damp: float = 0.25 if is_corner[i] else 1.0
+					jitter = h * base_width * amp_scale * env * corner_damp
+				bolt_pts[i] = pts[i] + norms[i] * jitter
+				bolt_hws[i] = base_stroke * (0.20 + 0.80 * fade) if i < n - 1 else 0.0
+				var c: Color
+				if b == 0:
+					c = Color(0.97, 0.99, 1.0, 0.98).lerp(Color(0.38, 0.86, 1.0, 0.88), minf(t * 1.35, 1.0))
+				else:
+					c = Color(0.50, 0.90, 1.0, 0.86).lerp(Color(0.16, 0.44, 1.0, 0.72), minf(t * 1.2, 1.0))
+				c.a *= _current_alpha * fade
+				bolt_cols[i] = c
+
+			_draw_tapered_stroke(bolt_pts, bolt_hws, bolt_cols)
+
+			# Small branching lightning forks off primary bolt
+			if b == 0 and n >= 5:
+				for i in range(2, n - 2):
+					var branch_roll: float = _hash_signed(float(i) * 19.31 + float(step_tick) * 5.71)
+					if absf(branch_roll) < 0.62:
+						continue
+					var t: float = dists[i] / total
+					if t > 0.82:
+						continue
+					var fade: float = pow(maxf(1.0 - t, 0.0), 0.6) * _current_alpha
+					var seg_dir: Vector2 = (pts[i + 1] - pts[i]).normalized()
+					var side: float = 1.0 if branch_roll > 0.0 else -1.0
+					var fork_dir: Vector2 = (seg_dir * 0.65 + norms[i] * (side * 0.76)).normalized()
+					var fork_perp := Vector2(-fork_dir.y, fork_dir.x)
+					var fork_len: float = base_width * (1.15 + 0.75 * absf(branch_roll)) * (1.0 - t * 0.55)
+					var fp0: Vector2 = bolt_pts[i]
+					var fp1: Vector2 = fp0 + fork_dir * (fork_len * 0.52) + fork_perp * (side * fork_len * 0.18)
+					var fp2: Vector2 = fp0 + fork_dir * fork_len - fork_perp * (side * fork_len * 0.10)
+					var f_pts: Array[Vector2] = [fp0, fp1, fp2]
+					var f_hws: Array[float] = [1.5, 0.9, 0.0]
+					var f_cols: Array[Color] = [
+						Color(0.92, 0.98, 1.0, 0.92 * fade),
+						Color(0.38, 0.84, 1.0, 0.68 * fade),
+						Color(0.14, 0.52, 1.0, 0.0),
+					]
+					_draw_tapered_stroke(f_pts, f_hws, f_cols)
+
+	# Intense electric white-cyan head arc core
+	_draw_radial_glow(
+		clean_pts[0] + head_dir * 1.5,
+		base_width * 0.54 * zap_pulse,
+		Color(0.96, 0.99, 1.0, 0.94 * _current_alpha),
+		Color(0.24, 0.74, 1.0, 0.0),
+		10
+	)
+
+
+func _draw_frost_layer(
+	clean_pts: Array[Vector2],
+	raw_total: float,
+	width_mult: float,
+	length_frac: float,
+	taper_exp: float,
+	spike_amp: float,
+	spike_freq: float,
+	phase_offset: float,
+	c0: Color,
+	c1: Color,
+	c2: Color,
+	c3: Color
+) -> void:
+	var sub := _subdivide_polyline(clean_pts, raw_total, 16.0, 36, length_frac)
+	var pts: Array[Vector2] = sub["pts"]
+	var dists: Array[float] = sub["dists"]
+	var n: int = pts.size()
+	if n < 2:
+		return
+	var total: float = dists[n - 1]
+	if total < 1.0:
+		return
+
+	var base_hw: float = base_width * 0.5 * width_mult
+	var hws_l: Array[float] = []
+	var hws_r: Array[float] = []
+	var cols: Array[Color] = []
+	hws_l.resize(n)
+	hws_r.resize(n)
+	cols.resize(n)
+
+	for i in range(n):
+		var t: float = dists[i] / total
+		var d: float = dists[i]
+		var base_taper: float = pow(maxf(1.0 - t, 0.0), taper_exp)
+		var env: float = sin(clampf(t, 0.0, 1.0) * PI)
+		# Crisp sawtooth/crystalline icicle facets (sharp ridges instead of soft waves)
+		var phase_l: float = fposmod(d * spike_freq - _anim_time * 3.5 + phase_offset, 2.0)
+		var phase_r: float = fposmod(d * (spike_freq * 1.13) - _anim_time * 3.1 + phase_offset + 0.9, 2.0)
+		var tri_l: float = (1.0 - absf(phase_l - 1.0)) * 2.0 - 1.0
+		var tri_r: float = (1.0 - absf(phase_r - 1.0)) * 2.0 - 1.0
+		# Sharpen peaks into crisp crystal spikes
+		var spike_l: float = signf(tri_l) * pow(absf(tri_l), 0.70)
+		var spike_r: float = signf(tri_r) * pow(absf(tri_r), 0.70)
+
+		if i == 0:
+			hws_l[i] = base_hw
+			hws_r[i] = base_hw
+		else:
+			hws_l[i] = maxf(base_hw * base_taper * (1.0 + spike_amp * env * spike_l), 0.0)
+			hws_r[i] = maxf(base_hw * base_taper * (1.0 + spike_amp * env * spike_r), 0.0)
+		cols[i] = _sample_flame_color(t, c0, c1, c2, c3)
+
+	var geom := _build_ribbon_geometry(pts, hws_l, hws_r)
+	var seg_s_l: Array[Vector2] = geom["seg_s_l"]
+	var seg_s_r: Array[Vector2] = geom["seg_s_r"]
+	var seg_e_l: Array[Vector2] = geom["seg_e_l"]
+	var seg_e_r: Array[Vector2] = geom["seg_e_r"]
+
+	for arc in geom["hairpin_arcs"]:
+		var col: Color = cols[int(arc["idx"])]
+		var center: Vector2 = arc["center"]
+		var a0: float = float(arc["a0"])
+		var da: float = float(arc["da"])
+		var hw: float = float(arc["hw"])
+		var steps := 5
+		for k in range(steps):
+			var t0 := a0 + da * (float(k) / float(steps))
+			var t1 := a0 + da * (float(k + 1) / float(steps))
+			var p_a := center + Vector2(cos(t0), sin(t0)) * hw
+			var p_b := center + Vector2(cos(t1), sin(t1)) * hw
+			_draw_tri(center, p_a, p_b, col, col, col)
+
+	for ct in geom["corner_tris"]:
+		var col: Color = cols[int(ct["idx"])]
+		_draw_tri(ct["a"], ct["b"], ct["c"], col, col, col)
+
+	for i in range(n - 1):
+		var cs := cols[i]
+		var ce := cols[i + 1]
+		if i == n - 2:
+			_draw_tri(seg_s_l[i], seg_s_r[i], seg_e_l[i], cs, cs, ce)
+		else:
+			_draw_quad_pair(seg_s_l[i], seg_s_r[i], seg_e_l[i], seg_e_r[i], cs, ce)
+
+
+func _draw_frost_trail(clean_pts: Array[Vector2], raw_total: float) -> void:
+	var head_dir := (clean_pts[1] - clean_pts[0]).normalized()
+	var head_center := clean_pts[0] + head_dir * 2.0
+
+	# Arctic glacier mist aura around puck head
+	_draw_radial_glow(
+		head_center,
+		base_width * 1.15,
+		Color(0.08, 0.48, 0.86, 0.44 * _current_alpha),
+		Color(0.18, 0.72, 0.98, 0.0),
+		12
+	)
+
+	# Layer 0: Deep glacier-blue frost shadow (strong contrast on white ice)
+	_draw_frost_layer(
+		clean_pts, raw_total,
+		1.78, 1.0, 0.78, 0.34, 0.044, 0.0,
+		Color(0.05, 0.30, 0.66, 0.56),
+		Color(0.08, 0.42, 0.78, 0.40),
+		Color(0.14, 0.56, 0.88, 0.18),
+		Color(0.22, 0.70, 0.96, 0.0)
+	)
+
+	# Layer 1: Faceted ice-crystal body with jagged icicle edges
+	_draw_frost_layer(
+		clean_pts, raw_total,
+		1.28, 0.96, 0.74, 0.54, 0.062, 0.8,
+		Color(0.32, 0.80, 1.0, 0.92),
+		Color(0.14, 0.56, 0.90, 0.82),
+		Color(0.07, 0.34, 0.74, 0.44),
+		Color(0.04, 0.20, 0.54, 0.0)
+	)
+
+	# Layer 2: Razor-sharp frozen white-cyan inner crystal core
+	_draw_frost_layer(
+		clean_pts, raw_total,
+		0.56, 0.72, 0.82, 0.30, 0.080, 1.7,
+		Color(0.95, 0.99, 1.0, 0.96),
+		Color(0.68, 0.93, 1.0, 0.84),
+		Color(0.30, 0.78, 1.0, 0.40),
+		Color(0.14, 0.56, 0.92, 0.0)
+	)
+
+	# Shimmering crystalline glints embedded along the frost ribbon
+	var sub := _subdivide_polyline(clean_pts, raw_total, 42.0, 14, 0.88)
+	var g_pts: Array[Vector2] = sub["pts"]
+	var g_dists: Array[float] = sub["dists"]
+	var gn: int = g_pts.size()
+	if gn >= 2:
+		var g_total: float = maxf(g_dists[gn - 1], 1.0)
+		for i in range(1, gn - 1):
+			var t: float = g_dists[i] / g_total
+			var seg_dir: Vector2 = (g_pts[i + 1] - g_pts[i - 1]).normalized()
+			var seg_norm := Vector2(-seg_dir.y, seg_dir.x)
+			var offset_side: float = _hash_signed(float(i) * 23.17 + 4.1) * base_width * 0.36 * (1.0 - t)
+			var twinkle: float = 0.60 + 0.40 * sin(_anim_time * 10.0 + float(i) * 2.1)
+			var g_col := Color(0.86, 0.97, 1.0, _current_alpha * (1.0 - t) * 0.85 * twinkle)
+			var g_rad: float = (4.2 - 1.8 * t) * twinkle
+			_draw_ice_crystal(g_pts[i] + seg_norm * offset_side, g_rad, g_col, seg_dir.angle() + float(i) * 0.5, i % 2 == 0)
+
+	# Crisp rotating frost star at puck head
+	_draw_ice_crystal(
+		clean_pts[0] + head_dir * 1.5,
+		base_width * 0.62,
+		Color(0.76, 0.95, 1.0, 0.92 * _current_alpha),
+		_anim_time * 2.2,
+		true
+	)
+
+
+func _draw_galaxy_trail(clean_pts: Array[Vector2], raw_total: float) -> void:
+	var head_dir := (clean_pts[1] - clean_pts[0]).normalized()
+	var head_center := clean_pts[0] + head_dir * 2.0
+	var pulse: float = 1.0 + 0.10 * sin(_anim_time * 16.0)
+
+	# Cosmic violet-magenta head aura
+	_draw_radial_glow(
+		head_center,
+		base_width * 1.28 * pulse,
+		Color(0.52, 0.14, 0.92, 0.52 * _current_alpha),
+		Color(0.14, 0.04, 0.36, 0.0),
+		12
+	)
+
+	# Layer 0: Deep cosmic void-indigo backdrop (dramatic contrast on white ice)
+	_draw_flame_layer(
+		clean_pts, raw_total,
+		1.82, 1.0, 0.72, 0.16, 0.032, 10.0, 2.0, 0.0,
+		Color(0.10, 0.04, 0.28, 0.90),
+		Color(0.15, 0.05, 0.36, 0.82),
+		Color(0.09, 0.03, 0.24, 0.48),
+		Color(0.04, 0.01, 0.12, 0.0)
+	)
+
+	# Layer 1: Braided magenta-violet nebula stream A
+	_draw_flame_layer(
+		clean_pts, raw_total,
+		0.86, 0.94, 0.76, 0.24, 0.044, 15.0, 4.4, 0.0,
+		Color(0.96, 0.24, 0.82, 0.84),
+		Color(0.68, 0.16, 0.94, 0.70),
+		Color(0.38, 0.10, 0.74, 0.34),
+		Color(0.18, 0.04, 0.44, 0.0)
+	)
+
+	# Layer 2: Braided cyan-cosmic nebula stream B (opposite phase helix)
+	_draw_flame_layer(
+		clean_pts, raw_total,
+		0.74, 0.88, 0.78, 0.22, 0.044, 15.0, 4.4, PI,
+		Color(0.24, 0.88, 1.0, 0.80),
+		Color(0.26, 0.50, 0.98, 0.64),
+		Color(0.30, 0.20, 0.80, 0.28),
+		Color(0.14, 0.08, 0.46, 0.0)
+	)
+
+	# Layer 3: Luminous starlight-gold inner comet core
+	_draw_flame_layer(
+		clean_pts, raw_total,
+		0.36, 0.54, 0.84, 0.14, 0.060, 20.0, 1.0, 1.2,
+		Color(1.0, 0.97, 0.84, 0.96),
+		Color(0.98, 0.78, 1.0, 0.74),
+		Color(0.60, 0.36, 1.0, 0.30),
+		Color(0.32, 0.14, 0.76, 0.0)
+	)
+
+	# Embedded twinkling starfield inside the cosmic ribbon
+	var sub := _subdivide_polyline(clean_pts, raw_total, 30.0, 18, 0.94)
+	var s_pts: Array[Vector2] = sub["pts"]
+	var s_dists: Array[float] = sub["dists"]
+	var sn: int = s_pts.size()
+	if sn >= 2:
+		var s_total: float = maxf(s_dists[sn - 1], 1.0)
+		for i in range(1, sn - 1):
+			var t: float = s_dists[i] / s_total
+			var seg_dir: Vector2 = (s_pts[i + 1] - s_pts[i - 1]).normalized()
+			var seg_norm := Vector2(-seg_dir.y, seg_dir.x)
+			var lateral: float = _hash_signed(float(i) * 37.91 + 1.3) * base_width * 0.62 * pow(maxf(1.0 - t, 0.0), 0.65)
+			var twinkle: float = 0.55 + 0.45 * sin(_anim_time * 14.0 + float(i) * 2.7)
+			var star_c: Color = GALAXY_STAR_COLORS[i % GALAXY_STAR_COLORS.size()]
+			star_c.a = _current_alpha * pow(maxf(1.0 - t, 0.0), 0.55) * 0.95 * twinkle
+			var star_r: float = (4.0 - 1.5 * t) * twinkle
+			_draw_sparkle_star(s_pts[i] + seg_norm * lateral, star_r, star_c, float(i) * 0.7 + _anim_time * 1.4)
+
+	# Bright starlight head core hugging the puck
+	_draw_radial_glow(
+		clean_pts[0] + head_dir * 1.5,
+		base_width * 0.56 * pulse,
+		Color(1.0, 0.96, 0.82, 0.94 * _current_alpha),
+		Color(0.84, 0.32, 1.0, 0.0),
+		10
+	)
+
+
 func _draw_particles() -> void:
 	if _particles.is_empty():
 		return
@@ -986,6 +1514,27 @@ func _draw_particles() -> void:
 			var col: Color = RAINBOW_BANDS[band_idx].lightened(0.22)
 			col.a = inv_t * inv_t * 0.95 * twinkle
 			_draw_sparkle_star(pos, size * twinkle, col, phase * 0.25 + _anim_time * 2.5)
+		elif p_style == Globals.MaxPowerTailStyle.LIGHTNING:
+			var vel: Vector2 = p["vel"]
+			var dir: Vector2 = vel.normalized() if vel.length_squared() > 1.0 else Vector2.RIGHT
+			var phase: float = float(p.get("phase", 0.0))
+			var flicker: float = 0.65 + 0.35 * sin(_anim_time * 60.0 + phase)
+			var col := Color(0.52, 0.92, 1.0, inv_t * 0.96 * flicker)
+			_draw_spark_bolt(pos, dir, size * (0.75 + 0.45 * inv_t), col, float(p.get("kink", 1.0)))
+		elif p_style == Globals.MaxPowerTailStyle.FROST:
+			var phase: float = float(p.get("phase", 0.0))
+			var spin: float = float(p.get("spin", 1.5))
+			var is_sf: bool = bool(p.get("is_snowflake", true))
+			var glint: float = 0.72 + 0.28 * sin(_anim_time * 16.0 + phase)
+			var col := Color(0.32, 0.80, 1.0, inv_t * inv_t * 0.95 * glint)
+			_draw_ice_crystal(pos, size * glint, col, phase + _anim_time * spin, is_sf)
+		elif p_style == Globals.MaxPowerTailStyle.GALAXY:
+			var c_idx: int = clampi(int(p.get("color_idx", 0)), 0, GALAXY_STAR_COLORS.size() - 1)
+			var phase: float = float(p.get("phase", 0.0))
+			var twinkle: float = 0.58 + 0.42 * sin(_anim_time * 18.0 + phase)
+			var col: Color = GALAXY_STAR_COLORS[c_idx]
+			col.a = inv_t * inv_t * 0.96 * twinkle
+			_draw_sparkle_star(pos, size * twinkle, col, phase * 0.4 + _anim_time * 2.0)
 
 
 func _draw_standard_trail(clean_pts: Array[Vector2], raw_total: float) -> void:
@@ -1082,6 +1631,12 @@ func _draw() -> void:
 						_draw_flame_trail(clean_pts, raw_total)
 					Globals.MaxPowerTailStyle.RAINBOW:
 						_draw_rainbow_trail(clean_pts, raw_total)
+					Globals.MaxPowerTailStyle.LIGHTNING:
+						_draw_lightning_trail(clean_pts, raw_total)
+					Globals.MaxPowerTailStyle.FROST:
+						_draw_frost_trail(clean_pts, raw_total)
+					Globals.MaxPowerTailStyle.GALAXY:
+						_draw_galaxy_trail(clean_pts, raw_total)
 					_:
 						_draw_standard_trail(clean_pts, raw_total)
 

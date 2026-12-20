@@ -390,7 +390,7 @@ func get_trail_style() -> int:
 
 
 func set_replay_tail_style(style: int) -> void:
-	replay_tail_style = clampi(style, Globals.MaxPowerTailStyle.OFF, Globals.MaxPowerTailStyle.RAINBOW)
+	replay_tail_style = clampi(style, Globals.MaxPowerTailStyle.OFF, Globals.MAX_POWER_TAIL_LABELS.size() - 1)
 	if _trail != null:
 		_trail.set_tail_style(replay_tail_style)
 

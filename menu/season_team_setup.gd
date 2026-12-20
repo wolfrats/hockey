@@ -10,9 +10,12 @@ const TIME_MAP = [
 
 const SERIES_OPTIONS = [1, 3, 5, 7]
 
+var league_opt_idx: int = 0
+var league_teams: Array[int] = []
+var team_pos: int = 0
 var team_idx: int = 0
-var max_teams: int = 32
 var series_opt_idx: int = 1
+var league_btn: Button = null
 var series_btn: Button = null
 
 @onready var team_label = %TeamLabel
@@ -20,12 +23,29 @@ var series_btn: Button = null
 @onready var body = %Body
 @onready var foot = %Foot
 
-func _get_league_team_count() -> int:
-	return mini(Globals.STANDARD_TEAM_COUNT, StatBook.TEAMS.size())
+func _get_current_league_id() -> String:
+	return str(Season.LEAGUE_OPTIONS[league_opt_idx]["id"])
+
+func _load_league_teams(preferred_team_idx: int = -1) -> void:
+	league_teams = Season.get_league_team_ids(_get_current_league_id())
+	if league_teams.is_empty():
+		league_teams = [0]
+	var found_pos: int = league_teams.find(preferred_team_idx)
+	team_pos = found_pos if found_pos >= 0 else 0
+	team_idx = league_teams[team_pos]
 
 func _ready() -> void:
-	team_idx = clampi(Globals.home_team_index, 0, _get_league_team_count() - 1)
+	league_opt_idx = 0
+	_load_league_teams(Globals.home_team_index)
 	Globals.period_length = TIME_MAP[2][1]
+
+	league_btn = Button.new()
+	league_btn.custom_minimum_size = Vector2(360, 44)
+	league_btn.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	league_btn.pressed.connect(_on_league_cycle_pressed)
+	$VBoxContainer.add_child(league_btn)
+	$VBoxContainer.move_child(league_btn, $VBoxContainer/HBoxContainer.get_index())
+	_update_league_label()
 
 	series_btn = Button.new()
 	series_btn.custom_minimum_size = Vector2(320, 44)
@@ -36,6 +56,21 @@ func _ready() -> void:
 	_update_series_label()
 
 	$VBoxContainer/Buttons/Start.grab_focus()
+	update_ui()
+
+func _update_league_label() -> void:
+	if league_btn:
+		var opt: Dictionary = Season.LEAGUE_OPTIONS[league_opt_idx]
+		league_btn.text = "League: %s (%d Teams)" % [opt["name"], league_teams.size()]
+
+func _on_league_cycle_pressed() -> void:
+	var count: int = Season.LEAGUE_OPTIONS.size()
+	for _attempt in range(count):
+		league_opt_idx = (league_opt_idx + 1) % count
+		if not Season.get_league_team_ids(_get_current_league_id()).is_empty():
+			break
+	_load_league_teams()
+	_update_league_label()
 	update_ui()
 
 func _update_series_label() -> void:
@@ -56,21 +91,19 @@ func update_ui() -> void:
 	foot.color = team["foot_color"]
 
 func _on_prev_pressed() -> void:
-	team_idx -= 1
-	if team_idx < 0:
-		team_idx = _get_league_team_count() - 1 # skip non-league fun teams (Pinkertons onward)
+	team_pos = (team_pos - 1 + league_teams.size()) % league_teams.size()
+	team_idx = league_teams[team_pos]
 	update_ui()
 
 func _on_next_pressed() -> void:
-	team_idx += 1
-	if team_idx >= _get_league_team_count(): # skip non-league fun teams (Pinkertons onward)
-		team_idx = 0
+	team_pos = (team_pos + 1) % league_teams.size()
+	team_idx = league_teams[team_pos]
 	update_ui()
 
 func _on_start_pressed() -> void:
 	Globals.home_team_index = team_idx
 	Globals.save_settings()
-	Season.new_season(team_idx, SERIES_OPTIONS[series_opt_idx], Globals.period_length)
+	Season.new_season(team_idx, SERIES_OPTIONS[series_opt_idx], Globals.period_length, _get_current_league_id())
 	Season.season_on = true
 	get_tree().change_scene_to_file("res://menu/season_hub.tscn")
 

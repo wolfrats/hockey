@@ -4,12 +4,92 @@ var season_on: bool = false
 var season_data: Dictionary = {}
 var save_path = "user://season.json"
 
+const LARGE_LEAGUE_COUNT: int = 32
+const SMALL_LEAGUE_COUNT: int = 12
+
+const LEAGUE_OPTIONS: Array[Dictionary] = [
+	{"id": "large", "name": "Large"},
+	{"id": "small", "name": "Small"},
+	{"id": "fun", "name": "Fun"},
+]
+
 const ROUND_NAMES: Array[String] = [
 	"Division Semifinals",
 	"Division Finals",
 	"Conference Finals",
 	"Open Practice Cup Final"
 ]
+
+func get_league_team_ids(league_id: String) -> Array[int]:
+	var total: int = StatBook.TEAMS.size()
+	var ids: Array[int] = []
+	var start_idx: int = 0
+	var end_idx: int = total
+	if league_id == "large":
+		start_idx = 0
+		end_idx = mini(LARGE_LEAGUE_COUNT, total)
+	elif league_id == "small":
+		start_idx = mini(LARGE_LEAGUE_COUNT, total)
+		end_idx = mini(LARGE_LEAGUE_COUNT + SMALL_LEAGUE_COUNT, total)
+	elif league_id == "fun":
+		start_idx = mini(LARGE_LEAGUE_COUNT + SMALL_LEAGUE_COUNT, total)
+		end_idx = total
+	else:
+		start_idx = 0
+		end_idx = mini(LARGE_LEAGUE_COUNT, total)
+	for i in range(start_idx, end_idx):
+		ids.append(i)
+	return ids
+
+func get_league() -> String:
+	return str(season_data.get("league", "large"))
+
+func get_league_name(league_id: String = "") -> String:
+	var lid: String = league_id if league_id != "" else get_league()
+	for opt in LEAGUE_OPTIONS:
+		if str(opt["id"]) == lid:
+			return str(opt["name"])
+	return "Large"
+
+func get_playoff_team_count(league_id: String = "") -> int:
+	var lid: String = league_id if league_id != "" else get_league()
+	if lid == "large":
+		return 16
+	var team_count: int = season_data.get("standings", {}).size()
+	if team_count <= 0:
+		team_count = get_league_team_ids(lid).size()
+	if team_count >= 4:
+		return 4
+	if team_count >= 2:
+		return 2
+	return 0
+
+func get_playoff_round_name(round_idx: int) -> String:
+	if get_league() == "large":
+		return ROUND_NAMES[clampi(round_idx, 0, ROUND_NAMES.size() - 1)]
+	var rounds: Array = season_data.get("playoffs", {}).get("rounds", [])
+	if round_idx >= 0 and round_idx < rounds.size():
+		var series_count: int = (rounds[round_idx] as Array).size()
+		if series_count == 1:
+			return "Open Practice Cup Final"
+		elif series_count == 2:
+			return "Semifinals"
+		elif series_count == 4:
+			return "Quarterfinals"
+	var po_count: int = get_playoff_team_count()
+	if po_count <= 2:
+		return "Open Practice Cup Final"
+	if po_count <= 4:
+		return "Semifinals" if round_idx == 0 else "Open Practice Cup Final"
+	return ROUND_NAMES[clampi(round_idx, 0, ROUND_NAMES.size() - 1)]
+
+func is_late_playoff_round(round_idx: int) -> bool:
+	if get_league() == "large":
+		return round_idx >= 2
+	var rounds: Array = season_data.get("playoffs", {}).get("rounds", [])
+	if round_idx >= 0 and round_idx < rounds.size():
+		return (rounds[round_idx] as Array).size() == 1
+	return round_idx >= 1
 
 func has_saved_season() -> bool:
 	return FileAccess.file_exists(save_path)
@@ -29,6 +109,9 @@ func _ensure_season_schema() -> void:
 	if season_data.is_empty():
 		return
 	var dirty: bool = false
+	if not season_data.has("league"):
+		season_data["league"] = "large"
+		dirty = true
 	if not season_data.has("phase"):
 		season_data["phase"] = "regular"
 		dirty = true
@@ -72,36 +155,52 @@ func save_season() -> void:
 	if file != null:
 		file.store_string(JSON.stringify(season_data))
 
-func new_season(player_team: int, series_length: int = 3, period_length: float = 120.0) -> void:
-	var a = []
-	var b = []
-	var c = []
-	var d = []
+func new_season(player_team: int, series_length: int = 3, period_length: float = 120.0, league: String = "large") -> void:
+	var team_ids: Array[int] = get_league_team_ids(league)
+	var good_teams: Array = []
+	var standings: Dictionary = {}
+	var schedule: Array = []
 
-	for i in range(0, 32):
-		var co = Stats.TEAMS[i]["division"]
-		if co == "city":
-			a.push_back(i)
-		elif co == "coastal":
-			b.push_back(i)
-		elif co == "middle":
-			c.push_back(i)
-		elif co == "ocean":
-			d.push_back(i)
+	if league == "large":
+		var a = []
+		var b = []
+		var c = []
+		var d = []
 
-	var good_teams = []
-	good_teams.append(a[randi() % 8])
-	good_teams.append(b[randi() % 8])
-	good_teams.append(c[randi() % 8])
-	good_teams.append(d[randi() % 8])
+		for i in team_ids:
+			var co = Stats.TEAMS[i]["division"]
+			if co == "city":
+				a.push_back(i)
+			elif co == "coastal":
+				b.push_back(i)
+			elif co == "middle":
+				c.push_back(i)
+			elif co == "ocean":
+				d.push_back(i)
 
-	var standings = {}
-	for t in (a + b + c + d):
-		standings[str(t)] = {"wins": 0, "losses": 0, "otl": 0, "ties": 0, "gf": 0, "ga": 0}
+		good_teams.append(a[randi() % a.size()])
+		good_teams.append(b[randi() % b.size()])
+		good_teams.append(c[randi() % c.size()])
+		good_teams.append(d[randi() % d.size()])
 
-	var schedule = generate_schedule(a, b, c, d)
+		for t in (a + b + c + d):
+			standings[str(t)] = {"wins": 0, "losses": 0, "otl": 0, "ties": 0, "gf": 0, "ga": 0}
+
+		schedule = generate_schedule(a, b, c, d)
+	else:
+		var shuffled: Array = team_ids.duplicate()
+		shuffled.shuffle()
+		var good_count: int = clampi(roundi(float(team_ids.size()) / 6.0), 1, maxi(1, team_ids.size() - 1)) if team_ids.size() >= 2 else 0
+		for i in range(good_count):
+			good_teams.append(int(shuffled[i]))
+
+		for t in team_ids:
+			standings[str(t)] = {"wins": 0, "losses": 0, "otl": 0, "ties": 0, "gf": 0, "ga": 0}
+
+		schedule = generate_round_robin_schedule(team_ids)
 
 	season_data = {
+		"league": league,
 		"player_team": player_team,
 		"current_week": 0,
 		"good_teams": good_teams,
@@ -173,6 +272,45 @@ func generate_schedule(a: Array, b: Array, c: Array, d: Array) -> Array:
 					else:
 						week.append([t2, t1])
 			schedule.append(week)
+	schedule.shuffle()
+	return schedule
+
+func generate_round_robin_schedule(team_ids: Array) -> Array:
+	var n: int = team_ids.size()
+	if n < 2:
+		return []
+
+	var pool: Array = team_ids.duplicate()
+	pool.shuffle()
+	if pool.size() % 2 != 0:
+		pool.append(-1) # bye sentinel
+
+	var m: int = pool.size()
+	var rounds_per_cycle: int = m - 1
+	var cycles: int = 2
+	if n <= 6:
+		while cycles * rounds_per_cycle < 12:
+			cycles += 2
+
+	var schedule: Array = []
+	for cycle in range(cycles):
+		var rot: Array = pool.duplicate()
+		for r in range(rounds_per_cycle):
+			var week: Array = []
+			for i in range(int(m / 2)):
+				var t1: int = int(rot[i])
+				var t2: int = int(rot[m - 1 - i])
+				if t1 == -1 or t2 == -1:
+					continue
+				var swap_home: bool = ((cycle + r + i) % 2 == 1)
+				if swap_home:
+					week.append([t2, t1])
+				else:
+					week.append([t1, t2])
+			schedule.append(week)
+			var last_team = rot.pop_back()
+			rot.insert(1, last_team)
+
 	schedule.shuffle()
 	return schedule
 
@@ -384,34 +522,74 @@ func start_playoffs() -> void:
 	if str(season_data.get("phase", "regular")) == "playoffs" or str(season_data.get("phase", "regular")) == "champion":
 		return
 	var sorted: Array = get_sorted_standings()
-	var divisions: Dictionary = {"city": [], "coastal": [], "middle": [], "ocean": []}
-	for tr in sorted:
-		var tid: int = int(tr["id"])
-		var div_name: String = str(StatBook.TEAMS[tid].get("division", ""))
-		if divisions.has(div_name):
-			divisions[div_name].append(tid)
-
 	var round0: Array = []
-	var div_order: Array[String] = ["city", "coastal", "middle", "ocean"]
-	for div_name in div_order:
-		var seeds: Array = divisions[div_name]
-		if seeds.size() >= 4:
+
+	if get_league() == "large":
+		var divisions: Dictionary = {"city": [], "coastal": [], "middle": [], "ocean": []}
+		for tr in sorted:
+			var tid: int = int(tr["id"])
+			var div_name: String = str(StatBook.TEAMS[tid].get("division", ""))
+			if divisions.has(div_name):
+				divisions[div_name].append(tid)
+
+		var div_order: Array[String] = ["city", "coastal", "middle", "ocean"]
+		for div_name in div_order:
+			var seeds: Array = divisions[div_name]
+			if seeds.size() >= 4:
+				round0.append({
+					"high": seeds[0],
+					"low": seeds[3],
+					"high_wins": 0,
+					"low_wins": 0,
+					"winner": -1,
+					"label": div_name.capitalize() + " Semi 1"
+				})
+				round0.append({
+					"high": seeds[1],
+					"low": seeds[2],
+					"high_wins": 0,
+					"low_wins": 0,
+					"winner": -1,
+					"label": div_name.capitalize() + " Semi 2"
+				})
+	else:
+		var po_count: int = get_playoff_team_count()
+		if po_count >= 4 and sorted.size() >= 4:
 			round0.append({
-				"high": seeds[0],
-				"low": seeds[3],
+				"high": int(sorted[0]["id"]),
+				"low": int(sorted[3]["id"]),
 				"high_wins": 0,
 				"low_wins": 0,
 				"winner": -1,
-				"label": div_name.capitalize() + " Semi 1"
+				"label": "Semifinal 1"
 			})
 			round0.append({
-				"high": seeds[1],
-				"low": seeds[2],
+				"high": int(sorted[1]["id"]),
+				"low": int(sorted[2]["id"]),
 				"high_wins": 0,
 				"low_wins": 0,
 				"winner": -1,
-				"label": div_name.capitalize() + " Semi 2"
+				"label": "Semifinal 2"
 			})
+		elif po_count >= 2 and sorted.size() >= 2:
+			round0.append({
+				"high": int(sorted[0]["id"]),
+				"low": int(sorted[1]["id"]),
+				"high_wins": 0,
+				"low_wins": 0,
+				"winner": -1,
+				"label": "Open Practice Cup Final"
+			})
+
+	if round0.is_empty():
+		season_data["phase"] = "champion"
+		season_data["playoffs"] = {
+			"round": 0,
+			"rounds": [],
+			"champion": int(sorted[0]["id"]) if not sorted.is_empty() else -1
+		}
+		save_season()
+		return
 
 	season_data["phase"] = "playoffs"
 	season_data["playoffs"] = {
@@ -507,12 +685,17 @@ func _try_advance_playoff_round() -> void:
 		var high_team: int = w1 if int(standings_rank.get(w1, 99)) <= int(standings_rank.get(w2, 99)) else w2
 		var low_team: int = w2 if high_team == w1 else w1
 		var label: String = "Final"
-		if next_r == 1 and int(i / 2) < labels_r1.size():
-			label = labels_r1[int(i / 2)]
-		elif next_r == 2 and int(i / 2) < labels_r2.size():
-			label = labels_r2[int(i / 2)]
-		elif next_r == 3:
+		if cur_round.size() == 2:
 			label = "Open Practice Cup Final"
+		elif get_league() == "large":
+			if next_r == 1 and int(i / 2) < labels_r1.size():
+				label = labels_r1[int(i / 2)]
+			elif next_r == 2 and int(i / 2) < labels_r2.size():
+				label = labels_r2[int(i / 2)]
+		elif cur_round.size() == 4:
+			label = "Semifinal %d" % (int(i / 2) + 1)
+		else:
+			label = "Round %d Series %d" % [next_r + 1, int(i / 2) + 1]
 		next_round.append({
 			"high": high_team,
 			"low": low_team,
