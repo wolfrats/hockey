@@ -1082,7 +1082,7 @@ const TEAMS = [
 		"popularity": 0.50,
 		"conference": "n/a",
 		"division": "n/a",
-		"logo": 34,
+		"logo": 0,
 		"logo_style": 1
 	},
 	{
