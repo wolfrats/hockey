@@ -36,6 +36,7 @@ z_index = 2
 script = ExtResource("1_uce12")
 
 [node name="Angle" type="Line2D" parent="." unique_id=1653330159]
+visible = false
 z_index = 2
 texture_filter = 1
 texture_repeat = 2

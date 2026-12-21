@@ -18,6 +18,8 @@ var _was_charging_shoot: bool = false
 func _ready() -> void:
 	_pointer_node = get_node_or_null("Pointer") as Sprite2D
 	_angle_node = get_node_or_null("Angle") as Line2D
+	if _angle_node != null:
+		_angle_node.visible = false
 	var cf := get_node_or_null("CircleFill") as Sprite2D
 	if cf != null and cf.material != null:
 		cf.material = cf.material.duplicate()
@@ -135,7 +137,12 @@ func _physics_process(_delta: float) -> void:
 	else:
 		visible = (skater != null)
 	if not skater:
+		reset_charge_state()
 		return
+	if not _can_aim_skater(skater):
+		reset_charge_state()
+		if "charging" in skater:
+			skater.charging = false
 	global_position = skater.global_position#global_position.lerp(skater.global_position, 0.1)
 	if _circle_fill_mat != null:
 		var health_ratio: float = 1.0
@@ -219,6 +226,20 @@ func _get_default_shot_dir(cur_skater) -> Vector2:
 			return Vector2.RIGHT if cur_skater.home_team else Vector2.LEFT
 	return Vector2.RIGHT
 
+func _can_aim_skater(cur_skater) -> bool:
+	if cur_skater == null:
+		return false
+	if Globals.manager != null:
+		if Globals.manager.is_replay:
+			return false
+		if Globals.manager.anim_manager != null:
+			var phase = Globals.manager.anim_manager.current_phase
+			if phase != AnimationManager.Phase.PLAYING and phase != AnimationManager.Phase.SHOOTOUT_ACTIVE:
+				return false
+	if cur_skater is Skater and cur_skater.anim_state != "":
+		return false
+	return true
+
 func reset_charge_state() -> void:
 	power = 0.0
 	charge = 0.03
@@ -265,6 +286,12 @@ func handle(_delta: float, cur_skater) -> void:
 				var dir = ((cur_skater.global_position + Vector2(6, 30)) - node.global_position).normalized()
 				node.shoot(dir, 0.5, 0)
 				break
+	if not _can_aim_skater(cur_skater):
+		cur_skater.impulse(dx, dy)
+		reset_charge_state()
+		if "charging" in cur_skater:
+			cur_skater.charging = false
+		return
 	var input_vec := Vector2(dx, dy)
 	var has_aim_input: bool = input_vec.length_squared() > 0.0001
 	var shoot_just_pressed: bool = is_action_just_pressed_custom("shoot")
