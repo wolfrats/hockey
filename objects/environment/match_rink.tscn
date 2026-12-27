@@ -520,6 +520,7 @@ fill_to = Vector2(0.85, 0.85)
 shader = ExtResource("13_6d2ki")
 shader_parameter/puck_count = 0
 shader_parameter/puck_positions = PackedVector2Array(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+shader_parameter/puck_hidden = PackedFloat32Array(0, 0, 0, 0, 0, 0, 0, 0)
 shader_parameter/inner_radius = 4.0
 shader_parameter/outer_radius = 9.0
 
@@ -678,7 +679,7 @@ build_mode = 1
 polygon = PackedVector2Array(329, 434, 289, 437, 268, 468, 260, 515, 268, 563, 272, 597, 298, 621, 325, 633, 328, 629, 282, 594, 277, 565, 272, 512, 277, 475, 292, 448)
 
 [node name="Goal2" parent="AwayGoal" unique_id=289303226 instance=ExtResource("8_6d2ki")]
-position = Vector2(1710, 516)
+position = Vector2(1710, 509)
 
 [node name="PenaltyBox" type="StaticBody2D" parent="." unique_id=1714978849]
 z_index = 1
