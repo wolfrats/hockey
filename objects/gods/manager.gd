@@ -1438,6 +1438,8 @@ func _save_and_freeze_replay_goalies() -> void:
 			"col_disabled": col.disabled if col != null else false,
 			"block_timer": g.block_timer,
 			"bump_timer": g.bump_timer,
+			"butterfly_timer": g.butterfly_timer,
+			"linear_damp": g.linear_damp,
 			"texture": g.sprite.texture if g.sprite != null else null,
 			"sprite_pos": g.sprite.position if g.sprite != null else Vector2.ZERO,
 			"region_rect": g.sprite.region_rect if g.sprite != null else Rect2(0, 0, 192, 192),
@@ -1465,6 +1467,8 @@ func _restore_replay_goalies() -> void:
 			g.process_mode = saved["process_mode"]
 			g.block_timer = saved["block_timer"]
 			g.bump_timer = saved["bump_timer"]
+			g.butterfly_timer = saved.get("butterfly_timer", 0.0)
+			g.linear_damp = saved.get("linear_damp", g.base_linear_damp)
 			g.linear_velocity = Vector2.ZERO
 			g.angular_velocity = 0.0
 			g.prev_position = g.global_position

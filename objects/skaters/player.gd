@@ -270,6 +270,8 @@ func handle(_delta: float, cur_skater) -> void:
 
 	if "sprinting" in cur_skater:
 		cur_skater.sprinting = is_action_pressed_custom("sprint")
+	elif is_action_just_pressed_custom("sprint") and cur_skater.has_method("do_butterfly"):
+		cur_skater.do_butterfly(Vector2(dx, dy))
 
 	if is_action_just_pressed_custom("pass") and cur_skater.puck:
 		var input_dir = Vector2(dx, dy)

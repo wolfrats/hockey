@@ -22,13 +22,24 @@ var prev_position: Vector2 = Vector2.ZERO
 
 var bump_timer: float = 0.0
 var block_timer: float = 0.0
+var butterfly_timer: float = 0.0
+var base_linear_damp: float = 7.0
+
+const BUTTERFLY_DURATION: float = 0.55
+const BUTTERFLY_SLIDE_SPEED: float = 320.0
+const BUTTERFLY_SLIDE_DAMP: float = 2.2
 
 var original_x: float
 var bump_offset: Vector2 = Vector2.ZERO
 @onready var sprite: Sprite2D = $Sprite
 
+func _reset_butterfly() -> void:
+	butterfly_timer = 0.0
+	linear_damp = base_linear_damp
+
 func home() -> void:
 	needs_reset = true
+	_reset_butterfly()
 
 func get_team_index() -> int:
 	return Globals.home_team_index if home_team else Globals.away_team_index
@@ -63,6 +74,7 @@ func pull() -> void:
 		extra_attacker.ghost = temp_ghost
 
 	# Disable goalie visually and physically
+	_reset_butterfly()
 	visible = false
 	set_deferred("process_mode", Node.PROCESS_MODE_DISABLED)
 	set_deferred("freeze", true)
@@ -72,6 +84,7 @@ func return_to_net() -> void:
 	pulled = false
 
 	# Enable goalie visually and physically
+	_reset_butterfly()
 	visible = true
 	set_deferred("process_mode", Node.PROCESS_MODE_INHERIT)
 	set_deferred("freeze", false)
@@ -91,6 +104,7 @@ func return_to_net() -> void:
 
 func _ready() -> void:
 	add_to_group("goalies")
+	base_linear_damp = linear_damp
 	home_x = global_position.x
 	prev_position = global_position
 	var team_index: int = Globals.home_team_index if home_team else Globals.away_team_index
@@ -114,7 +128,14 @@ func _process(delta: float) -> void:
 		return
 	var anim_name: String = "Stand"
 	var region_x: float = 0.0
-	if block_timer > 0:
+	if butterfly_timer > 0.0:
+		anim_name = "Block Puck"
+		sprite.position = Vector2.ZERO
+		if block_timer > 0.0:
+			block_timer = maxf(0.0, block_timer - delta)
+		if bump_timer > 0.0:
+			bump_timer = maxf(0.0, bump_timer - delta)
+	elif block_timer > 0:
 		block_timer -= delta
 		anim_name = "Block Puck"
 		sprite.position = Vector2.ZERO
@@ -135,7 +156,7 @@ func _process(delta: float) -> void:
 	elif (global_position - prev_position).length_squared() > 1.0:
 		anim_name = "Skate"
 		sprite.position = Vector2.ZERO
-		region_x = float((int(Globals.ticks / 10.0) % 6) * 192)
+		region_x = float((int(Globals.ticks / 14.0) % 6) * 192)
 	else:
 		sprite.position = Vector2.ZERO
 
@@ -151,9 +172,13 @@ func _process(delta: float) -> void:
 func _physics_process(delta: float) -> void:
 	if Globals.manager != null and Globals.manager.is_replay:
 		return
+	if butterfly_timer > 0.0:
+		butterfly_timer = maxf(0.0, butterfly_timer - delta)
+		if butterfly_timer <= 0.0:
+			linear_damp = base_linear_damp
 	if ghost:
 		ghost.handle(delta, self)
-	else:
+	elif butterfly_timer <= 0.0:
 		var puck_node: Puck = null
 		var best_score: float = INF
 		var net_dir_x: float = -1.0 if home_team else 1.0
@@ -210,7 +235,25 @@ func _physics_process(delta: float) -> void:
 				apply_impulse(Vector2.UP * diffy)
 	#counter += 1
 
+func do_butterfly(input_dir: Vector2 = Vector2.ZERO) -> void:
+	if pulled or butterfly_timer > 0.0:
+		return
+	var slide_dir: Vector2 = Vector2.ZERO
+	if linear_velocity.length_squared() > 25.0:
+		slide_dir = linear_velocity.normalized()
+	elif input_dir.length_squared() > 0.01:
+		slide_dir = input_dir.normalized()
+
+	butterfly_timer = BUTTERFLY_DURATION
+	linear_damp = BUTTERFLY_SLIDE_DAMP
+	if slide_dir.length_squared() > 0.0:
+		var current_along: float = linear_velocity.dot(slide_dir)
+		var needed_speed: float = maxf(0.0, BUTTERFLY_SLIDE_SPEED - current_along)
+		apply_impulse(slide_dir * needed_speed * mass)
+
 func impulse(dx: float, dy: float) -> void:
+	if butterfly_timer > 0.0:
+		return
 	var impulse_vec = Vector2(dx, dy) * 30.0
 
 	if impulse_vec.length() > 0:
@@ -257,7 +300,8 @@ func _integrate_forces(state: PhysicsDirectBodyState2D) -> void:
 		trans.origin = Vector2(home_x, (min_y + max_y) / 2.0)
 		state.set_transform(trans)
 		state.linear_velocity = Vector2.ZERO
-		state.angular_velocity = 0
+		state.angular_velocity = 0.0
+		_reset_butterfly()
 		needs_reset = false
 		return
 
