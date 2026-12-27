@@ -23,11 +23,13 @@ var prev_position: Vector2 = Vector2.ZERO
 var bump_timer: float = 0.0
 var block_timer: float = 0.0
 var butterfly_timer: float = 0.0
+var ai_butterfly_cooldown: float = 0.0
 var base_linear_damp: float = 7.0
 
 const BUTTERFLY_DURATION: float = 0.55
 const BUTTERFLY_SLIDE_SPEED: float = 320.0
 const BUTTERFLY_SLIDE_DAMP: float = 2.2
+const BUTTERFLY_SLIDE_EST_DIST: float = 105.0
 
 var original_x: float
 var bump_offset: Vector2 = Vector2.ZERO
@@ -35,6 +37,7 @@ var bump_offset: Vector2 = Vector2.ZERO
 
 func _reset_butterfly() -> void:
 	butterfly_timer = 0.0
+	ai_butterfly_cooldown = 0.0
 	linear_damp = base_linear_damp
 
 func home() -> void:
@@ -176,6 +179,8 @@ func _physics_process(delta: float) -> void:
 		butterfly_timer = maxf(0.0, butterfly_timer - delta)
 		if butterfly_timer <= 0.0:
 			linear_damp = base_linear_damp
+	elif ai_butterfly_cooldown > 0.0:
+		ai_butterfly_cooldown = maxf(0.0, ai_butterfly_cooldown - delta)
 	if ghost:
 		ghost.handle(delta, self)
 	elif butterfly_timer <= 0.0:
@@ -192,10 +197,10 @@ func _physics_process(delta: float) -> void:
 				best_score = score
 				puck_node = p
 		if puck_node:
-			var target_y = clamp(puck_node.global_position.y + OFFSET, min_y, max_y)
-			var difficulty = Globals.home_ai_difficulty if home_team else Globals.away_ai_difficulty
-			var target_x = home_x
-			var target_shooter = null
+			var target_y: float = clampf(puck_node.global_position.y + OFFSET, min_y, max_y)
+			var difficulty: int = Globals.home_ai_difficulty if home_team else Globals.away_ai_difficulty
+			var target_x: float = home_x
+			var target_shooter: Skater = null
 			if puck_node.posessor and puck_node.posessor is Skater and puck_node.posessor.home_team != home_team:
 				target_shooter = puck_node.posessor
 
@@ -209,10 +214,6 @@ func _physics_process(delta: float) -> void:
 						target_x = target_shooter.global_position.x
 						target_y = target_shooter.global_position.y
 
-			var diffx = clamp(global_position.x - target_x, -16, 16)
-			if abs(diffx) > 4:
-				apply_impulse(Vector2.LEFT * diffx)
-
 			if difficulty >= 1 and puck_node.posessor and puck_node.posessor.charging:
 				var shooter = puck_node.posessor
 				var aim_dir = Vector2.ZERO
@@ -224,22 +225,131 @@ func _physics_process(delta: float) -> void:
 					var dist_x = home_x - shooter.global_position.x
 					if (dist_x > 0 and aim_dir.x > 0) or (dist_x < 0 and aim_dir.x < 0):
 						var t = dist_x / aim_dir.x
-						target_y = clamp(shooter.global_position.y + aim_dir.y * t + OFFSET, min_y, max_y)
+						target_y = clampf(shooter.global_position.y + aim_dir.y * t + OFFSET, min_y, max_y)
 			elif difficulty == 2 and target_shooter and target_shooter.linear_velocity.length() > 10:
 				# anticipate where the shot will be shot at
 				var predict_time = 0.5
 				var predicted_pos = target_shooter.global_position + target_shooter.linear_velocity * predict_time
-				target_y = clamp(predicted_pos.y + OFFSET, min_y, max_y)
+				target_y = clampf(predicted_pos.y + OFFSET, min_y, max_y)
+
+			if _try_ai_butterfly(delta, puck_node, target_shooter, target_x, target_y, difficulty, net_dir_x):
+				return
+
+			var diffx = clamp(global_position.x - target_x, -16, 16)
+			if abs(diffx) > 4:
+				apply_impulse(Vector2.LEFT * diffx)
+
 			var diffy = global_position.y - target_y
 			if abs(diffy) > 4:
 				apply_impulse(Vector2.UP * diffy)
 	#counter += 1
 
-func do_butterfly(input_dir: Vector2 = Vector2.ZERO) -> void:
+func _is_live_play_for_ai() -> bool:
+	if Globals.manager == null or Globals.manager.is_practice or Globals.manager.anim_manager == null:
+		return true
+	var phase: int = Globals.manager.anim_manager.current_phase
+	return phase == AnimationManager.Phase.PLAYING or phase == AnimationManager.Phase.SHOOTOUT_ACTIVE
+
+func _start_ai_butterfly(dy: float, slide_target_x: float, difficulty: int) -> bool:
+	var dir_y: float = signf(dy)
+	if dir_y == 0.0:
+		return false
+	var slide_vec := Vector2(0.0, dir_y)
+	var safe_target_x: float = maxf(home_x, slide_target_x) if home_team else minf(home_x, slide_target_x)
+	var x_err: float = safe_target_x - global_position.x
+	if absf(x_err) > 12.0:
+		var max_x: float = absf(dy) * 0.35
+		slide_vec = Vector2(clampf(x_err, -max_x, max_x), dy).normalized()
+
+	var end_y: float = global_position.y + slide_vec.y * BUTTERFLY_SLIDE_EST_DIST
+	if end_y < min_y - 15.0 or end_y > max_y + 15.0:
+		return false
+
+	do_butterfly(slide_vec, true)
+	ai_butterfly_cooldown = 1.05 if difficulty <= 0 else (0.70 if difficulty == 1 else 0.45)
+	return true
+
+func _try_ai_butterfly(
+	delta: float,
+	puck_node: Puck,
+	target_shooter: Skater,
+	target_x: float,
+	target_y: float,
+	difficulty: int,
+	net_dir_x: float
+) -> bool:
+	if pulled or butterfly_timer > 0.0 or ai_butterfly_cooldown > 0.0:
+		return false
+	if not _is_live_play_for_ai():
+		return false
+
+	var dx_to_goalie: float = (global_position.x - puck_node.global_position.x) * net_dir_x
+	if dx_to_goalie <= 15.0:
+		return false
+
+	var pad_half_h: float = 47.0
+	var col_shape := get_node_or_null("CollisionShape2D") as CollisionShape2D
+	if col_shape != null:
+		pad_half_h = 47.0 * maxf(0.5, col_shape.scale.y / 4.0)
+
+	var shot_react_rate: float = 6.5 if difficulty <= 0 else (16.0 if difficulty == 1 else 36.0)
+	var pass_react_rate: float = 4.0 if difficulty <= 0 else (11.0 if difficulty == 1 else 22.0)
+	var deke_react_rate: float = 2.0 if difficulty <= 0 else (7.0 if difficulty == 1 else 14.0)
+
+	if puck_node.posessor == null:
+		var vx_toward: float = puck_node.linear_velocity.x * net_dir_x
+		# Incoming shot aimed toward an open part of the net
+		if vx_toward >= 180.0 and dx_to_goalie <= 680.0:
+			var t_arrive: float = dx_to_goalie / vx_toward
+			if t_arrive >= 0.04 and t_arrive <= 0.62:
+				var intercept_y: float = puck_node.global_position.y + puck_node.linear_velocity.y * t_arrive + OFFSET
+				if intercept_y >= min_y - 20.0 and intercept_y <= max_y + 20.0:
+					var clamped_y: float = clampf(intercept_y, min_y + 10.0, max_y - 10.0)
+					var dy: float = clamped_y - global_position.y
+					var abs_dy: float = absf(dy)
+					var min_gap: float = maxf(38.0, pad_half_h * 0.85)
+					var required_speed: float = abs_dy / maxf(t_arrive, 0.08)
+					if abs_dy >= min_gap and required_speed >= 120.0:
+						if randf() < 1.0 - exp(-shot_react_rate * delta):
+							return _start_ai_butterfly(dy, home_x, difficulty)
+
+		# Fast opposing cross-crease pass or lateral rebound in the slot
+		if puck_node.last_possessor != "" and puck_node.possessor_team != home_team:
+			if dx_to_goalie <= 420.0 and vx_toward > -220.0 and absf(puck_node.linear_velocity.y) >= 220.0:
+				var future_y: float = clampf(puck_node.global_position.y + puck_node.linear_velocity.y * 0.30 + OFFSET, min_y + 15.0, max_y - 15.0)
+				var dy: float = future_y - global_position.y
+				var min_pass_gap: float = maxf(68.0, pad_half_h * 1.4)
+				if absf(dy) >= min_pass_gap and dy * puck_node.linear_velocity.y > 0.0:
+					if randf() < 1.0 - exp(-pass_react_rate * delta):
+						return _start_ai_butterfly(dy, home_x, difficulty)
+	elif target_shooter != null and dx_to_goalie <= 340.0:
+		# Close-in breakaway or shootout lateral deke across the crease
+		if dx_to_goalie <= 220.0 and target_shooter.global_position.y >= min_y - 80.0 and target_shooter.global_position.y <= max_y + 80.0:
+			var shooter_vy: float = target_shooter.linear_velocity.y
+			if absf(shooter_vy) >= 165.0:
+				var future_y: float = clampf(target_shooter.global_position.y + shooter_vy * 0.32 + OFFSET, min_y + 15.0, max_y - 15.0)
+				var dy: float = future_y - global_position.y
+				var min_deke_gap: float = maxf(72.0, pad_half_h * 1.5)
+				if absf(dy) >= min_deke_gap and dy * shooter_vy > 0.0:
+					if randf() < 1.0 - exp(-deke_react_rate * delta):
+						return _start_ai_butterfly(dy, home_x, difficulty)
+
+		# Rapid crease recovery if caught far out of position against a close puck carrier
+		var recover_dy: float = target_y - global_position.y
+		var min_recover_gap: float = maxf(95.0, pad_half_h * 2.0)
+		if absf(recover_dy) >= min_recover_gap:
+			if randf() < 1.0 - exp(-pass_react_rate * delta):
+				return _start_ai_butterfly(recover_dy, target_x, difficulty)
+
+	return false
+
+func do_butterfly(input_dir: Vector2 = Vector2.ZERO, prefer_input_dir: bool = false) -> void:
 	if pulled or butterfly_timer > 0.0:
 		return
 	var slide_dir: Vector2 = Vector2.ZERO
-	if linear_velocity.length_squared() > 25.0:
+	if prefer_input_dir and input_dir.length_squared() > 0.01:
+		slide_dir = input_dir.normalized()
+	elif linear_velocity.length_squared() > 25.0:
 		slide_dir = linear_velocity.normalized()
 	elif input_dir.length_squared() > 0.01:
 		slide_dir = input_dir.normalized()
@@ -247,9 +357,14 @@ func do_butterfly(input_dir: Vector2 = Vector2.ZERO) -> void:
 	butterfly_timer = BUTTERFLY_DURATION
 	linear_damp = BUTTERFLY_SLIDE_DAMP
 	if slide_dir.length_squared() > 0.0:
-		var current_along: float = linear_velocity.dot(slide_dir)
-		var needed_speed: float = maxf(0.0, BUTTERFLY_SLIDE_SPEED - current_along)
-		apply_impulse(slide_dir * needed_speed * mass)
+		if prefer_input_dir:
+			var target_speed: float = maxf(BUTTERFLY_SLIDE_SPEED, linear_velocity.dot(slide_dir))
+			var desired_vel: Vector2 = slide_dir * target_speed
+			apply_impulse((desired_vel - linear_velocity) * mass)
+		else:
+			var current_along: float = linear_velocity.dot(slide_dir)
+			var needed_speed: float = maxf(0.0, BUTTERFLY_SLIDE_SPEED - current_along)
+			apply_impulse(slide_dir * needed_speed * mass)
 
 func impulse(dx: float, dy: float) -> void:
 	if butterfly_timer > 0.0:
