@@ -1,0 +1,9 @@
+<?xml version="1.0"?>
+<svg width="320" height="320" xmlns="http://www.w3.org/2000/svg" xmlns:svg="http://www.w3.org/2000/svg">
+ <!-- Created with SVG-edit - https://github.com/SVG-Edit/svgedit-->
+ <g class="layer">
+  <title>Layer 1</title>
+  <circle fill="#FF0000" stroke="#000000" stroke-width="5" cx="161" cy="160" r="150" id="svg_2"/>
+  <path fill="none" stroke="#000000" stroke-width="5" d="m105.66,237.09l0,-68.78l0,0c0,-29.55 23.95,-53.5 53.5,-53.5l0,0l0,0c14.19,0 27.8,5.64 37.83,15.67c10.03,10.03 15.67,23.64 15.67,37.83l0,7.64l15.29,0l-30.57,30.57l-30.57,-30.57l15.29,0l0,-7.64c0,-12.66 -10.27,-22.93 -22.93,-22.93l0,0l0,0c-12.66,0 -22.93,10.27 -22.93,22.93l0,68.78z" id="svg_9" transform="rotate(90 166.798 175.947)"/>
+ </g>
+</svg>

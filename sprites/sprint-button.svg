@@ -1,0 +1,22 @@
+<?xml version="1.0"?>
+<svg width="320" height="320" xmlns="http://www.w3.org/2000/svg" xmlns:svg="http://www.w3.org/2000/svg">
+ <!-- Created with SVG-edit - https://github.com/SVG-Edit/svgedit-->
+ <g class="layer">
+  <title>Layer 1</title>
+  <circle fill="#7f00ff" stroke="#000000" stroke-width="5" cx="161" cy="160" r="150" id="svg_2" fill-opacity="1"/>
+  <g id="svg_36" transform="matrix(0.732381 0 0 0.780238 112.344 49.4765)">
+   <path fill="#000000" stroke="#000000" stroke-width="5" d="m130.18,148.29c6.76,-6.34 3.78,-2.59 5.69,-0.58l21.1,46.77c-2.63,-0.53 22.67,-8.35 22.4,-8.69c-0.27,-0.34 2.33,0.51 3.87,3.54c1.53,3.03 -1.98,6.01 -2.25,5.67c-0.27,-0.34 -25.76,9.82 -26.03,9.48c-0.27,-0.34 -24.78,-56.2 -24.78,-56.2l0,0.01z" id="svg_37"/>
+   <circle fill="#000000" stroke="#000000" stroke-width="5" cx="109" cy="103.25" r="12.81" id="svg_38"/>
+   <line fill="none" stroke="#000000" stroke-width="5" x1="109" y1="110.25" x2="84" y2="187.25" id="svg_39"/>
+   <line fill="none" stroke="#000000" stroke-width="5" x1="100" y1="144.25" x2="116" y2="166.25" id="svg_40"/>
+   <line fill="none" stroke="#000000" stroke-width="5" x1="113" y1="164.25" x2="135" y2="141.25" id="svg_41"/>
+   <line fill="none" stroke="#000000" stroke-width="5" x1="87" y1="188.25" x2="107" y2="181.25" id="svg_42"/>
+   <line fill="none" stroke="#000000" stroke-width="5" x1="106" y1="182.25" x2="86" y2="209.25" id="svg_43"/>
+   <line fill="none" stroke="#000000" stroke-width="5" x1="85" y1="187.25" x2="87" y2="193.25" id="svg_44"/>
+   <line fill="none" stroke="#000000" stroke-width="5" x1="86" y1="194.25" x2="55" y2="211.25" id="svg_45"/>
+  </g>
+  <line fill="none" stroke="#000000" stroke-width="5" x1="89.18" y1="139.35" x2="165.71" y2="150.22" id="svg_3"/>
+  <line fill="none" stroke="#000000" stroke-width="5" x1="72.23" y1="166.3" x2="166.14" y2="168.04" id="svg_4"/>
+  <line fill="none" stroke="#000000" stroke-width="5" x1="95.27" y1="197.17" x2="162.66" y2="185.87" id="svg_6"/>
+ </g>
+</svg>

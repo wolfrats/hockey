@@ -1017,12 +1017,12 @@ func _ensure_onscreen_controls_built() -> void:
 	holder.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT, Control.PRESET_MODE_MINSIZE, 50)
 
 	var btn_specs := [
-		[&"swap", "res://sprites/swap-button.svg", Vector2(-100, -300)],
-		[&"shoot", "res://sprites/shoot-button.svg", Vector2(-100, -100)],
-		[&"check", "res://sprites/slash-button.svg", Vector2(-175, -200)],
-		[&"pass", "res://sprites/pass-button.svg", Vector2(-25, -200)],
-		[&"grab", "res://sprites/grab-button.svg", Vector2(-25, -300)],
-		[&"sprint", "res://sprites/red-button.svg", Vector2(-175, -300)],
+		[&"swap", "res://sprites/swap-button.svg", Vector2(-200, -300)],
+		[&"shoot", "res://sprites/shoot-button.svg", Vector2(-200, -100)],
+		[&"check", "res://sprites/slash-button.svg", Vector2(-275, -200)],
+		[&"pass", "res://sprites/pass-button.svg", Vector2(-125, -200)],
+		[&"grab", "res://sprites/grab-button.svg", Vector2(-125, -400)],
+		[&"sprint", "res://sprites/sprint-button.svg", Vector2(-275, -400)],
 	]
 	for spec in btn_specs:
 		var btn := TouchScreenButton.new()
@@ -1037,7 +1037,7 @@ func _ensure_onscreen_controls_built() -> void:
 	back_holder.set_anchors_and_offsets_preset(Control.PRESET_TOP_LEFT, Control.PRESET_MODE_MINSIZE, 50)
 	var back_btn := TouchScreenButton.new()
 	back_btn.action = &"ui_cancel"
-	back_btn.texture_normal = load("res://sprites/red-button.svg")
+	back_btn.texture_normal = load("res://sprites/back-button.svg")
 	back_btn.position = Vector2(20, 20)
 	back_btn.scale = Vector2.ONE * (128.0 / 320.0)
 	back_holder.add_child(back_btn)
